@@ -23,6 +23,15 @@ enum AppLanguage: String, CaseIterable, Identifiable {
 enum L10n {
     // Columns follow AppLanguage.allCases, excluding the Turkish source column.
     static let translations: [String: [String]] = [
+        "Claude’a yeniden giriş yap": ["Sign in to Claude again", "Volver a iniciar sesión en Claude", "Claude に再ログイン", "重新登录 Claude", "Erneut bei Claude anmelden", "Se reconnecter à Claude"],
+        "Tarayıcıda Claude girişini tamamla…": ["Complete Claude sign-in in your browser…", "Completa el inicio de sesión de Claude en el navegador…", "ブラウザーで Claude へのログインを完了してください…", "请在浏览器中完成 Claude 登录…", "Claude-Anmeldung im Browser abschließen…", "Terminez la connexion à Claude dans votre navigateur…"],
+        "Claude girişi tamamlanamadı. Tekrar dene.": ["Claude sign-in did not complete. Try again.", "No se completó el inicio de sesión de Claude. Inténtalo de nuevo.", "Claude へのログインが完了しませんでした。再試行してください。", "Claude 登录未完成，请重试。", "Claude-Anmeldung nicht abgeschlossen. Erneut versuchen.", "Connexion à Claude non terminée. Réessayez."],
+        "Claude Code bulunamadı. Önce Claude Code’u kur.": ["Claude Code was not found. Install Claude Code first.", "No se encontró Claude Code. Instálalo primero.", "Claude Code が見つかりません。先にインストールしてください。", "未找到 Claude Code，请先安装。", "Claude Code nicht gefunden. Bitte zuerst installieren.", "Claude Code introuvable. Installez-le d’abord."],
+        "Giriş resmi Claude Code üzerinden açılır.": ["Sign-in opens through the official Claude Code app.", "El inicio de sesión se abre con Claude Code oficial.", "公式の Claude Code でログインします。", "通过官方 Claude Code 打开登录。", "Die Anmeldung erfolgt über das offizielle Claude Code.", "La connexion passe par Claude Code officiel."],
+        "%@ · yalnızca yerel kayıtlar": ["%@ · local records only", "%@ · solo registros locales", "%@ · ローカル記録のみ", "%@ · 仅本地记录", "%@ · nur lokale Protokolle", "%@ · journaux locaux uniquement"],
+        "Masaüstü ve uzak oturumların tamamını kapsamayabilir.": ["May not include all desktop or remote sessions.", "Puede no incluir todas las sesiones de escritorio o remotas.", "デスクトップやリモートの一部のセッションは含まれない場合があります。", "可能不包含所有桌面或远程会话。", "Enthält möglicherweise nicht alle Desktop- oder Remote-Sitzungen.", "Peut exclure certaines sessions de bureau ou distantes."],
+        "Son sayılan kullanım: %@": ["Last counted usage: %@", "Último uso contabilizado: %@", "最後に集計した使用日時: %@", "最近计入的用量：%@", "Zuletzt gezählte Nutzung: %@", "Dernière utilisation comptée : %@"],
+        "Son 7 gün için yerel kullanım kaydı yok.": ["No local usage records for the last 7 days.", "Sin registros locales de los últimos 7 días.", "過去7日間のローカル使用記録がありません。", "最近7天没有本地用量记录。", "Keine lokalen Nutzungsdaten für die letzten 7 Tage.", "Aucun journal local pour les 7 derniers jours."],
         "%@ ayrıntılarını aç": ["Expand %@ details", "Mostrar detalles de %@", "%@ の詳細を開く", "展开 %@ 详情", "%@-Details öffnen", "Afficher les détails de %@"],
         "%@ ayrıntılarını kapat": ["Collapse %@ details", "Ocultar detalles de %@", "%@ の詳細を閉じる", "收起 %@ 详情", "%@-Details schließen", "Masquer les détails de %@"],
         "Token bölümünü kapat": ["Hide token section", "Ocultar sección de tokens", "トークン欄を非表示", "隐藏 token 部分", "Tokenbereich ausblenden", "Masquer la section tokens"],
@@ -119,7 +128,7 @@ enum L10n {
     static func error(_ error: Error, _ language: AppLanguage) -> String {
         guard let error = error as? UsageError else { return text("Veri okunamadı. Tekrar dene.", language) }
         switch error {
-        case .message(let key): return text(key, language)
+        case .message(let key), .claudeSignInRequired(let key): return text(key, language)
         case .formatted(let key, let value): return text(key, language, value)
         case .rateLimited: return text("Sunucu çok sık sorgulandı. Bir süre sonra otomatik tekrar denenecek.", language)
         }

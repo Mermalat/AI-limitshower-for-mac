@@ -43,3 +43,7 @@ Unknown models still contribute to token totals, but not to the estimated dollar
 ## Verification
 
 `./test.sh` covers the seven-day cutoff baseline, daily token/cost sums, empty days, local midnight and daylight-saving boundaries, duplicate/fork/stream records, counter resets, cache arithmetic, reasoning double-count prevention, unknown prices, missing logs, and malformed records. `./test.sh --live-history` additionally reads the local history and prints only aggregate counters and estimates, without conversation content or credentials.
+
+## Desktop coverage
+
+The weekly chart counts local Codex / Claude Code usage records, not every session on the subscription. Using Claude Desktop for coding does not by itself guarantee that the session writes its token counters to `~/.claude/projects`; remote, cloud and computer-connected desktop sessions may be missing from the local records. Desktop session metadata, transcript text and a consumed five-hour limit are insufficient to reconstruct exact token/cache counts or USD equivalents. The panel now names the local source and shows the last actually counted usage timestamp. A zero in a day means no usage in the records found for that day, not proof that the account was unused.

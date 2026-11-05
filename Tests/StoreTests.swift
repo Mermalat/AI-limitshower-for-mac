@@ -187,6 +187,12 @@ struct StoreTests {
             assert(view.fittingSize.height > bothHeight, "Grafik ve günlük tablo panel içeriğinde görünmeli")
             assert(view.fittingSize.width == 370, "Grafik panel genişliğini aşmamalı")
         }
+        let populatedTokensHeight = contentHeight()
+        store.codexTokens = TokenHistorySummary(days: chartDays.map { DailyTokenUsage(date: $0.date) })
+        store.claudeTokens = TokenHistorySummary(days: chartDays.map { DailyTokenUsage(date: $0.date) })
+        assert(contentHeight() < populatedTokensHeight, "Missing records must not render fabricated zero-token charts")
+        store.codexTokens = chartSummary
+        store.claudeTokens = chartSummary
         let withTokens = contentHeight()
         store.setTokensVisible(false)
         let withoutTokens = contentHeight()

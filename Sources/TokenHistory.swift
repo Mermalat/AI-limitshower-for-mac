@@ -63,6 +63,7 @@ struct TokenHistorySummary {
     var unpricedTokens = 0.0
     var incomplete = false
     var records = 0
+    var latestRecordAt: Date?
     var available = true
     var hasPrice: Bool { records == 0 || unpricedTokens < tokens }
 }
@@ -179,6 +180,7 @@ enum TokenHistory {
             guard let index = summary.days.firstIndex(where: { $0.date == day }) else { continue }
             summary.days[index].tokens += amount.total
             summary.records += 1
+            summary.latestRecordAt = max(summary.latestRecordAt ?? date, date)
             if let price = TokenPrice.forModel(model) { summary.days[index].usd += price.cost(amount) }
             else { summary.days[index].unpricedTokens += amount.total }
         }

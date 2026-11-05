@@ -45,6 +45,26 @@ let future = Int(Date().addingTimeInterval(3600).timeIntervalSince1970 * 1000)
 let validCredentials = Data("""
 {"claudeAiOauth":{"accessToken":"fake-token-for-test","expiresAt":\(future),"scopes":["user:profile"],"subscriptionType":"pro"},"mcpOAuth":{"irrelevant":{"accessToken":"wrong-token"}}}
 """.utf8)
+// Expired credentials must expose a recovery action, rather than a generic network failure.
+do {
+    _ = try UsageParser.claudeCredentials(Data("{\"claudeAiOauth\":{\"accessToken\":\"expired\",\"expiresAt\":1}}".utf8))
+    assertionFailure("Expired credentials accepted")
+} catch UsageError.claudeSignInRequired { }
+
+let loginFixture = FileManager.default.temporaryDirectory.appendingPathComponent("ClaudeLoginFixture-\(UUID())")
+try FileManager.default.createDirectory(at: loginFixture, withIntermediateDirectories: true)
+defer { try? FileManager.default.removeItem(at: loginFixture) }
+let fakeCLI = loginFixture.appendingPathComponent("claude")
+let argumentsFile = loginFixture.appendingPathComponent("arguments")
+try "#!/bin/sh\nprintf '%s\\n' \"$@\" > '\(argumentsFile.path)'\nexit 0\n".write(to: fakeCLI, atomically: true, encoding: .utf8)
+try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: fakeCLI.path)
+try Providers.signInClaude(path: fakeCLI.path)
+let loginArguments = try String(contentsOf: argumentsFile, encoding: .utf8)
+assert(loginArguments == "auth\nlogin\n--claudeai\n")
+rejects { try Providers.signInClaude(path: "/usr/bin/false") }
+rejects { try Providers.signInClaude(path: nil) }
+print("PASS: expired Claude auth is recoverable; official login arguments and failed/missing CLI handling.")
+
 let credentials = try UsageParser.claudeCredentials(validCredentials)
 assert(credentials.token == "fake-token-for-test")
 rejects { _ = try UsageParser.claudeCredentials(Data("{\"mcpOAuth\":{\"accessToken\":\"wrong\"}}".utf8)) }
@@ -109,6 +129,7 @@ let oldCount = codexEvent("2026-10-05T12:00:00Z", 100, 50, 20)
 let newCount = codexEvent("2026-10-12T10:00:00Z", 200, 100, 40)
 try writeHistory("codex", [context, oldCount, newCount, newCount])
 let codexHistory = TokenHistory.read(.codex, now: historyNow, roots: [historyRoot], calendar: historyCalendar)
+assert(codexHistory.latestRecordAt == ISO8601DateFormatter().date(from: "2026-10-12T10:00:00Z"), "Show the last actually counted usage, not the refresh date")
 assert(codexHistory.tokens == 120, "Cutoff baseline, cached and reasoning tokens must not be double counted")
 assert(abs(codexHistory.usd - 0.000305) < 1e-10)
 try writeHistory("fork", [context, oldCount, newCount])

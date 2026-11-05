@@ -15,6 +15,7 @@ final class UsageStore: ObservableObject {
     @Published var codexError: Error?
     @Published var claudeError: Error?
     @Published var codexLoading = false
+    @Published var claudeSigningIn = false
     @Published var claudeLoading = false
     @Published private(set) var claudeEnabled: Bool
     @Published private(set) var codexVisible: Bool
@@ -148,7 +149,7 @@ final class UsageStore: ObservableObject {
                 onChange?()
             }
         }
-        if claudeVisible && claudeEnabled && !claudeLoading && Date() >= claudeRetryAt {
+        if claudeVisible && claudeEnabled && !claudeSigningIn && !claudeLoading && Date() >= claudeRetryAt {
             claudeLoading = true
             let revision = claudeRevision
             Task {
@@ -158,6 +159,7 @@ final class UsageStore: ObservableObject {
                 } catch {
                     if claudeVisible && revision == claudeRevision {
                         claudeError = error
+                        if case UsageError.claudeSignInRequired = error { claudeExpanded = true }
                         if case UsageError.rateLimited(let date) = error { claudeRetryAt = date }
                     }
                 }
@@ -166,6 +168,25 @@ final class UsageStore: ObservableObject {
             }
         }
         onChange?()
+    }
+
+    func signInClaude() {
+        guard !claudeSigningIn else { return }
+        claudeSigningIn = true
+        onChange?()
+        Task {
+            do {
+                try await Task.detached(priority: .userInitiated) { try Providers.signInClaude() }.value
+                claudeError = nil
+                claudeRetryAt = .distantPast
+                claudeSigningIn = false
+                refresh()
+            } catch {
+                claudeError = error
+                claudeSigningIn = false
+                onChange?()
+            }
+        }
     }
 
     func enableClaude() {
@@ -232,7 +253,7 @@ struct LimitsPanel: View {
                 if store.claudeEnabled {
                     ProviderCard(name: "Claude", expanded: store.claudeExpanded, onToggle: { store.setClaudeExpanded(!store.claudeExpanded) }, language: language, accent: claudeAccent, snapshot: store.claude,
                                  error: store.claudeError, loading: store.claudeLoading, tokens: store.claudeTokens, tokensVisible: store.tokensVisible,
-                                 usageURL: "https://claude.ai/settings/usage")
+                                 usageURL: "https://claude.ai/settings/usage", signingIn: store.claudeSigningIn, onSignIn: { store.signInClaude() })
                 } else {
                     VStack(alignment: .leading, spacing: 12) {
                         HStack(spacing: 9) {
@@ -249,7 +270,7 @@ struct LimitsPanel: View {
                                 Text(L10n.text("Mevcut Claude Code oturumunla limitlerini göster. Bağlantı, oturum token’ını yalnızca Anthropic’in kullanım servisine gönderir.", language))
                                     .font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                                 if store.tokensVisible {
-                                    TokenUsageView(summary: store.claudeTokens, language: language).accentColor(claudeAccent)
+                                    TokenUsageView(summary: store.claudeTokens, language: language, provider: "Claude Code").accentColor(claudeAccent)
                                 }
                                 Button(L10n.text("Claude bağlantısını etkinleştir", language)) { store.enableClaude() }
                                     .buttonStyle(.borderedProminent).tint(claudeAccent)
@@ -380,6 +401,13 @@ private struct ProviderCard: View {
     let tokens: TokenHistorySummary?
     let tokensVisible: Bool
     let usageURL: String
+    var signingIn = false
+    var onSignIn: (() -> Void)? = nil
+
+    private var needsClaudeSignIn: Bool {
+        if case .claudeSignInRequired = error as? UsageError { return true }
+        return false
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -417,9 +445,14 @@ private struct ProviderCard: View {
                         Label(L10n.error(error, language), systemImage: "exclamationmark.circle")
                             .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
+                    if let onSignIn, signingIn || needsClaudeSignIn {
+                        Button(L10n.text(signingIn ? "Tarayıcıda Claude girişini tamamla…" : "Claude’a yeniden giriş yap", language), action: onSignIn)
+                            .disabled(signingIn)
+                            .help(L10n.text("Giriş resmi Claude Code üzerinden açılır.", language))
+                    }
                     if tokensVisible {
                         Divider()
-                        TokenUsageView(summary: tokens, language: language).accentColor(accent)
+                        TokenUsageView(summary: tokens, language: language, provider: name == "Claude" ? "Claude Code" : "Codex").accentColor(accent)
                     }
                     HStack {
                         if let snapshot {
@@ -441,22 +474,37 @@ private struct ProviderCard: View {
 private struct TokenUsageView: View {
     let summary: TokenHistorySummary?
     let language: AppLanguage
+    let provider: String
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(L10n.text("Son 7 gün · token kullanımı", language))
                 .font(.system(size: 12, weight: .medium))
+            Text(L10n.text("%@ · yalnızca yerel kayıtlar", language, provider))
+                .font(.system(size: 10)).foregroundStyle(.secondary)
+            Text(L10n.text("Masaüstü ve uzak oturumların tamamını kapsamayabilir.", language))
+                .font(.system(size: 10)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if let summary, summary.available {
-                HStack {
-                    Text(summary.tokens.formatted(.number.locale(language.locale).precision(.fractionLength(0))) + " tokens")
-                        .monospacedDigit()
-                    Spacer()
-                    Text(summary.hasPrice ? summary.usd.formatted(.currency(code: "USD").locale(language.locale)) : "—")
-                        .monospacedDigit().fontWeight(.semibold)
-                }.font(.system(size: 13))
-                Text(L10n.text("Tahmini API karşılığı · fatura değildir", language))
-                    .font(.system(size: 10)).foregroundStyle(.secondary)
-                DailyTokenChart(days: summary.days, language: language)
+                if let date = summary.latestRecordAt {
+                    Text(L10n.text("Son sayılan kullanım: %@", language,
+                                   date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(language.locale))))
+                        .font(.system(size: 10)).foregroundStyle(.secondary)
+                } else {
+                    Text(L10n.text("Son 7 gün için yerel kullanım kaydı yok.", language))
+                        .font(.system(size: 10)).foregroundStyle(.secondary)
+                }
+                if summary.records > 0 {
+                    HStack {
+                        Text(summary.tokens.formatted(.number.locale(language.locale).precision(.fractionLength(0))) + " tokens")
+                            .monospacedDigit()
+                        Spacer()
+                        Text(summary.hasPrice ? summary.usd.formatted(.currency(code: "USD").locale(language.locale)) : "—")
+                            .monospacedDigit().fontWeight(.semibold)
+                    }.font(.system(size: 13))
+                    Text(L10n.text("Tahmini API karşılığı · fatura değildir", language))
+                        .font(.system(size: 10)).foregroundStyle(.secondary)
+                    DailyTokenChart(days: summary.days, language: language)
+                }
                 if summary.unpricedTokens > 0 {
                     Text(L10n.text("Bazı modellerin fiyatı bilinmiyor; tutar eksik olabilir.", language))
                         .font(.system(size: 10)).foregroundStyle(.orange)

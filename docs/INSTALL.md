@@ -71,3 +71,7 @@ Panelde kısa dönem, haftalık ve varsa Claude model kotaları ayrı görünür
 Otomatik başlangıç için Sistem Ayarları → Genel → Giriş Öğeleri ve Uzantılar → Girişte Aç bölümüne kurulu `.app` dosyasını ekle. Uygulama bunu kendiliğinden yapmaz.
 
 Çıkış için panelin üç nokta menüsündeki **Çıkış** seçeneğini kullan. Kaldırmak için önce uygulamayı kapat, varsa giriş öğesini kaldır ve `.app` dosyasını sil. Codex veya Claude oturumları silinmez.
+
+### Expired Claude sessions
+
+When Claude reports a missing or expired session, its card expands and offers **Sign in to Claude again**. Clicking it runs the installed official Claude Code CLI (`claude auth login --claudeai`); finish sign-in in the browser. Claude Code manages credential storage. The app retries usage polling when the command succeeds. A login does not recover absent token transcripts: weekly token totals require local usage records. If none exist in the seven-day window, the panel displays an empty state rather than claiming zero consumption.

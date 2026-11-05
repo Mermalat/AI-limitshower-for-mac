@@ -81,6 +81,18 @@ final class PipeProcess {
         }
     }
 
+    func waitForSuccessfulExit() throws {
+        while process.isRunning {
+            guard deadline.timeIntervalSinceNow > 0 else {
+                throw UsageError.message("Bağlantı zaman aşımına uğradı. Tekrar dene.")
+            }
+            usleep(10_000)
+        }
+        guard process.terminationStatus == 0 else {
+            throw UsageError.message("Claude girişi tamamlanamadı. Tekrar dene.")
+        }
+    }
+
     func readAll() throws -> Data {
         var data = Data()
         while true {
@@ -111,6 +123,19 @@ enum Providers {
         return try UsageParser.codex(rpc.response(id: 2))
     }
 
+    static func claudePath() -> String? {
+        let candidates = ["/opt/homebrew/bin/claude", "/usr/local/bin/claude", NSHomeDirectory() + "/.local/bin/claude"]
+        return candidates.first { FileManager.default.isExecutableFile(atPath: $0) }
+    }
+
+    // User-initiated: the official CLI owns browser login and credential storage.
+    static func signInClaude(path: String? = claudePath()) throws {
+        guard let path else { throw UsageError.message("Claude Code bulunamadı. Önce Claude Code’u kur.") }
+        let login = try PipeProcess(path: path, arguments: ["auth", "login", "--claudeai"], timeout: 180)
+        _ = try login.readAll()
+        try login.waitForSuccessfulExit()
+    }
+
     private static func claudeCredentials() throws -> (token: String, plan: String?) {
         let config = ProcessInfo.processInfo.environment["CLAUDE_CONFIG_DIR"] ?? NSHomeDirectory() + "/.claude"
         let file = URL(fileURLWithPath: config).appendingPathComponent(".credentials.json")
@@ -120,7 +145,7 @@ enum Providers {
         let keychain = try PipeProcess(path: "/usr/bin/security", arguments: ["find-generic-password", "-s", "Claude Code-credentials", "-w"], timeout: 15)
         let data = try keychain.readAll()
         guard !data.isEmpty else {
-            throw UsageError.message("Claude Code oturumu okunamadı. Anahtar Zinciri erişimini ve Claude Code’da /login oturumunu kontrol et.")
+            throw UsageError.claudeSignInRequired("Claude Code oturumu okunamadı. Anahtar Zinciri erişimini ve Claude Code’da /login oturumunu kontrol et.")
         }
         return try UsageParser.claudeCredentials(data)
     }
@@ -147,7 +172,7 @@ enum Providers {
         guard let http = response as? HTTPURLResponse else { throw UsageError.message("Claude’dan geçersiz yanıt geldi.") }
         switch http.statusCode {
         case 200: return try UsageParser.claude(data, plan: credentials.plan)
-        case 401, 403: throw UsageError.message("Claude oturumu kabul edilmedi. Claude Code’da /login ile oturumunu yenile.")
+        case 401, 403: throw UsageError.claudeSignInRequired("Claude oturumu kabul edilmedi. Claude Code’da /login ile oturumunu yenile.")
         case 429:
             let seconds = max(300, Double(http.value(forHTTPHeaderField: "Retry-After") ?? "") ?? 300)
             throw UsageError.rateLimited(Date().addingTimeInterval(seconds))

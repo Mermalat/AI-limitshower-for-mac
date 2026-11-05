@@ -1,5 +1,12 @@
 # Sürüm notları
 
+## Unreleased
+
+- Added an in-app recovery action for missing, expired, or rejected Claude sessions. Browser sign-in runs through the official Claude Code CLI only after a click, and a successful login retries usage polling. Authentication errors expand the Claude card so recovery is visible.
+- Missing weekly token records now show an empty state instead of a zero-token total and empty chart.
+
+- Clarified that weekly token charts cover local records only, may omit desktop/remote sessions, and now show the timestamp of the last actually counted usage instead of implying complete account coverage.
+
 ## 1.3.0 — 2026-10-15
 
 - Fixed excessive memory growth during weekly token history scans by draining temporary Foundation objects after each 64 KiB chunk. Added a memory regression test alongside existing token-accounting tests.

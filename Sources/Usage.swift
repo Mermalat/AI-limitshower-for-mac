@@ -28,10 +28,12 @@ struct UsageSnapshot {
 
 enum UsageError: LocalizedError {
     case message(String)
+    case claudeSignInRequired(String)
     case formatted(String, String)
     case rateLimited(Date)
     var errorDescription: String? {
         if case .message(let text) = self { return text }
+        if case .claudeSignInRequired(let text) = self { return text }
         if case .formatted(let format, let value) = self { return String(format: format, value) }
         return "Sunucu çok sık sorgulandı. Bir süre sonra otomatik tekrar denenecek."
     }
@@ -94,13 +96,13 @@ enum UsageParser {
         guard let oauth = raw["claudeAiOauth"] as? [String: Any],
               let token = oauth["accessToken"] as? String, !token.isEmpty,
               !token.contains("\n"), !token.contains("\r") else {
-            throw UsageError.message("Claude Code oturumu yok. Terminal’de claude açıp /login çalıştır.")
+            throw UsageError.claudeSignInRequired("Claude Code oturumu yok. Terminal’de claude açıp /login çalıştır.")
         }
         if let expiry = number(oauth["expiresAt"]), expiry / 1000 <= Date().timeIntervalSince1970 {
-            throw UsageError.message("Claude oturumu süresi doldu. Claude Code’u açarak oturumu yenile, sonra tekrar dene.")
+            throw UsageError.claudeSignInRequired("Claude oturumu süresi doldu. Claude Code’u açarak oturumu yenile, sonra tekrar dene.")
         }
         if let scopes = oauth["scopes"] as? [String], !scopes.contains("user:profile") {
-            throw UsageError.message("Claude oturumunda kullanım okuma izni yok. Claude Code’da /login ile tekrar giriş yap.")
+            throw UsageError.claudeSignInRequired("Claude oturumunda kullanım okuma izni yok. Claude Code’da /login ile tekrar giriş yap.")
         }
         return (token, oauth["subscriptionType"] as? String)
     }
