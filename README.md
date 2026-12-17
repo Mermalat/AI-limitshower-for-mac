@@ -14,11 +14,13 @@ Each provider card includes seven days of local token history and estimated USD 
 
 [Download the universal DMG for Apple Silicon and Intel](https://github.com/Mermalat/AI-limitshower-for-mac/releases/download/v1.4.0/TopBarClaudeCodexLimits-1.4.0-universal.dmg) · macOS 13 or later
 
-### Interface preview
+### Mascots in action
 
-<img src="docs/images/weekly-usage-preview.jpg" alt="Weekly token usage chart, daily costs, and collapsible provider cards" width="370" />
+<p align="center">
+  <img src="docs/images/mascot-activity.gif" width="370" alt="Codex, Claude, Gemini and Copilot mascots working, asking for input, finishing tasks, resting and sleeping in the macOS panel" />
+</p>
 
-*Weekly chart in v1.3.0 with sample data. The current release adds mascots and two more providers.*
+*AIlimitshower v1.4.0 with sample data. The demo shortens the 20-second completion badge and 30-minute sleep delay.* [View the expanded token chart](#token-kullanımı).
 
 ## DMG ile kurulum
 
@@ -74,6 +76,12 @@ Claude Desktop Sohbet için uygulama yerel konuşma listesindeki çalışma, yan
 Durum, bu Mac’teki yerel oturum kayıtlarına dayanır. Codex’te görev bittiğinde o görevin soru işareti kalkar. Diğer sağlayıcılarda oturum günlüğünde soru işaretiyle biten bir yanıt 20 saniyeliğine soru olarak gösterilir. Bu tahmin, devam eden başka bir işi gizlemez. Günlüğe yazılmayan sorular ve izin pencereleri algılanamayabilir. Tamamlanma, bir yanıt turunun sona erdiğini belirtir. Aynı sağlayıcıdaki açık oturumlardan biri yanıt beklerken soru işareti önceliklidir.
 
 ## Token kullanımı
+
+<p align="center">
+  <img src="docs/images/usage-panel.png" width="370" alt="AIlimitshower v1.4.0 koyu temada. Açık Codex kartında kalan kotalar, yedi günlük token grafiği ve tahmini USD tutarları, altında Claude, Gemini ve Copilot maskotları görünüyor." />
+</p>
+
+*Örnek verilerle hazırlanmış v1.4.0 ekran görüntüsü.*
 
 Dört sağlayıcının kartlarında **Son 7 gün · token kullanımı** bölümü vardır. Üç nokta menüsündeki **Token bölümünü kapat / aç** seçeneği açık sağlayıcıların token toplamını, grafiğini ve günlük tablosunu birlikte gizler veya gösterir. Seçim kaydedilir; kapalıyken token geçmişi taranmaz. Bugün dahil son 7 takvim gününün token toplamı bu Mac’teki yerel oturum kayıtlarından okunur. Copilot için bildirilen AI kredilerinin dolar karşılığı, diğerlerinde standart API fiyatlarına göre tahmini tutar gösterilir. Her sağlayıcı için günlük sütun grafiği ve altında tarih, tam token sayısı ve USD karşılığı bulunur. Günler Mac’in yerel saatine göre ayrılır; kullanım olmayan günler sıfır gösterilir. Girdi, çıktı, önbellekten okuma ve yazma ayrı hesaplanır. Kullanım kayıtları dışarı gönderilmez. Bulunamayan kayıtlar ve fiyatı bilinmeyen modeller ayrıca belirtilir. Fiyatlar ve kapsam [token hesabı belgesinde](docs/TOKEN_USAGE.md).
 
