@@ -23,6 +23,25 @@ enum AppLanguage: String, CaseIterable, Identifiable {
 enum L10n {
     // Columns follow AppLanguage.allCases, excluding the Turkish source column.
     static let translations: [String: [String]] = [
+        "Uyuyor": ["Sleeping", "Durmiendo", "スリープ中", "休眠中", "Schläft", "En sommeil"],
+        "Boşta": ["Idle", "Inactivo", "待機中", "空闲", "Inaktiv", "Au repos"],
+        "Çalışıyor": ["Working", "En curso", "作業中", "工作中", "Arbeitet", "En cours"],
+        "Yanıt bekliyor": ["Needs input", "Espera respuesta", "回答待ち", "等待回复", "Wartet auf Eingabe", "Réponse attendue"],
+        "Tamamlandı": ["Done", "Completado", "完了", "已完成", "Fertig", "Terminé"],
+        "Copilot’u kapat": ["Hide Copilot", "Ocultar Copilot", "Copilot を非表示", "隐藏 Copilot", "Copilot ausblenden", "Masquer Copilot"],
+        "Copilot’u aç": ["Show Copilot", "Mostrar Copilot", "Copilot を表示", "显示 Copilot", "Copilot einblenden", "Afficher Copilot"],
+        "AI kredileri": ["AI credits", "Créditos de IA", "AI クレジット", "AI 积分", "KI-Guthaben", "Crédits IA"],
+        "Premium istekler": ["Premium requests", "Solicitudes premium", "プレミアムリクエスト", "高级请求", "Premium-Anfragen", "Requêtes premium"],
+        "GitHub Copilot CLI bulunamadı.": ["GitHub Copilot CLI not found.", "No se encontró GitHub Copilot CLI.", "GitHub Copilot CLI が見つかりません。", "未找到 GitHub Copilot CLI。", "GitHub Copilot CLI nicht gefunden.", "GitHub Copilot CLI introuvable."],
+        "Copilot kotası okunamadı. copilot login ile oturumunu kontrol et.": ["Could not read Copilot quota. Check your session with copilot login.", "No se pudo leer la cuota de Copilot. Comprueba tu sesión con copilot login.", "Copilot の上限を取得できません。copilot login でログインを確認してください。", "无法读取 Copilot 额度。请用 copilot login 检查登录状态。", "Copilot-Kontingent nicht verfügbar. Prüfe die Anmeldung mit copilot login.", "Quota Copilot indisponible. Vérifiez la session avec copilot login."],
+        "Copilot sayısal kota döndürmedi.": ["Copilot returned no numeric quota.", "Copilot no devolvió una cuota numérica.", "Copilot の上限値が取得できませんでした。", "Copilot 未返回数值额度。", "Copilot hat keinen Zahlenwert geliefert.", "Copilot n’a renvoyé aucun quota chiffré."],
+        "AI kredilerinin USD karşılığı · fatura değildir": ["AI credit equivalent in USD · not an invoice", "Créditos de IA en USD · no es una factura", "AI クレジットの米ドル換算額 · 請求額ではありません", "AI 积分的美元等值 · 非账单", "KI-Guthaben in USD · keine Rechnung", "Équivalent des crédits IA en USD · hors facturation"],
+        "Gemini’ı kapat": ["Hide Gemini", "Ocultar Gemini", "Gemini を非表示", "隐藏 Gemini", "Gemini ausblenden", "Masquer Gemini"],
+        "Gemini’ı aç": ["Show Gemini", "Mostrar Gemini", "Gemini を表示", "显示 Gemini", "Gemini einblenden", "Afficher Gemini"],
+        "Gemini kotası okunamadı. agy oturumunu kontrol et.": ["Could not read Gemini limits. Check your agy session.", "No se pudo leer la cuota de Gemini. Comprueba tu sesión en agy.", "Gemini の上限を取得できません。agy のログインを確認してください。", "无法读取 Gemini 额度，请检查 agy 登录状态。", "Gemini-Limits konnten nicht abgerufen werden. Prüfe deine agy-Sitzung.", "Impossible de lire les limites Gemini. Vérifiez votre session agy."],
+        "Antigravity CLI (agy) bulunamadı.": ["Antigravity CLI (agy) not found.", "No se encontró Antigravity CLI (agy).", "Antigravity CLI (agy) が見つかりません。", "未找到 Antigravity CLI (agy)。", "Antigravity CLI (agy) nicht gefunden.", "Antigravity CLI (agy) introuvable."],
+        "Claude Desktop’ı aç ve yenile": ["Open Claude Desktop and refresh", "Abrir Claude Desktop y actualizar", "Claude Desktop を開いて更新", "打开 Claude Desktop 并刷新", "Claude Desktop öffnen und aktualisieren", "Ouvrir Claude Desktop et actualiser"],
+        "Claude limitlerine erişmek için bu karttan giriş yapabilirsin.": ["Sign in from this card to access Claude limits.", "Inicia sesión desde esta tarjeta para ver los límites de Claude.", "このカードからログインして Claude の利用上限を確認できます。", "从此卡片登录即可查看 Claude 限额。", "Melde dich hier an, um die Claude-Limits abzurufen.", "Connectez-vous depuis cette carte pour consulter les limites de Claude."],
         "Claude’a yeniden giriş yap": ["Sign in to Claude again", "Volver a iniciar sesión en Claude", "Claude に再ログイン", "重新登录 Claude", "Erneut bei Claude anmelden", "Se reconnecter à Claude"],
         "Tarayıcıda Claude girişini tamamla…": ["Complete Claude sign-in in your browser…", "Completa el inicio de sesión de Claude en el navegador…", "ブラウザーで Claude へのログインを完了してください…", "请在浏览器中完成 Claude 登录…", "Claude-Anmeldung im Browser abschließen…", "Terminez la connexion à Claude dans votre navigateur…"],
         "Claude girişi tamamlanamadı. Tekrar dene.": ["Claude sign-in did not complete. Try again.", "No se completó el inicio de sesión de Claude. Inténtalo de nuevo.", "Claude へのログインが完了しませんでした。再試行してください。", "Claude 登录未完成，请重试。", "Claude-Anmeldung nicht abgeschlossen. Erneut versuchen.", "Connexion à Claude non terminée. Réessayez."],
@@ -128,7 +147,8 @@ enum L10n {
     static func error(_ error: Error, _ language: AppLanguage) -> String {
         guard let error = error as? UsageError else { return text("Veri okunamadı. Tekrar dene.", language) }
         switch error {
-        case .message(let key), .claudeSignInRequired(let key): return text(key, language)
+        case .message(let key): return text(key, language)
+        case .claudeSignInRequired: return text("Claude limitlerine erişmek için bu karttan giriş yapabilirsin.", language)
         case .formatted(let key, let value): return text(key, language, value)
         case .rateLimited: return text("Sunucu çok sık sorgulandı. Bir süre sonra otomatik tekrar denenecek.", language)
         }

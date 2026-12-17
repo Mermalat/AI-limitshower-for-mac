@@ -1,11 +1,12 @@
 # Sürüm notları
 
-## Unreleased
+## 1.4.0 — 2026-12-17
 
-- Added an in-app recovery action for missing, expired, or rejected Claude sessions. Browser sign-in runs through the official Claude Code CLI only after a click, and a successful login retries usage polling. Authentication errors expand the Claude card so recovery is visible.
-- Missing weekly token records now show an empty state instead of a zero-token total and empty chart.
-
-- Clarified that weekly token charts cover local records only, may omit desktop/remote sessions, and now show the timestamp of the last actually counted usage instead of implying complete account coverage.
+- Added quotas and seven-day token charts for Gemini through Antigravity and GitHub Copilot CLI. Copilot cost estimates use reported AI credits.
+- Added animated menu bar and panel mascots for all four providers, including input prompts, completion indicators and independent sleep after 30 minutes of inactivity. The animations respect Reduce Motion.
+- Fixed stale Codex questions and working indicators after completion. Concurrent desktop and terminal tasks share the same mascot.
+- Added Claude Code sign-in recovery from the panel and a fallback to local Claude Desktop quota readings.
+- Excluded inherited Codex counters from new usage. Missing local token history now has an empty state. The panel shows the time of the last counted usage.
 
 ## 1.3.0 — 2026-10-15
 

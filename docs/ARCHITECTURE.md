@@ -16,7 +16,7 @@
 
 `TopBarApp.main()` bir `NSApplication` açar, `.accessory` ilkesiyle Dock simgesini gizler ve `AppDelegate` nesnesini uygulama çalıştığı sürece tutar. Aynı paket kimliğiyle ikinci kopya açılmışsa yeni kopya kapanır.
 
-`AppDelegate.applicationDidFinishLaunching()` Codex ve Claude için iki `NSStatusItem` oluşturur. Her öğenin kalıcı `autosaveName` değeri vardır. Simgeler paket içindeki PNG dosyalarından yüklenir. `UsageStore.start()` veri okumayı ve seçilmiş dakika aralığındaki zamanlayıcıyı başlatır. `refreshMinutes` tercihi 1–10 aralığında değilse varsayılan 5 dakika kullanılır. `setRefreshMinutes()` seçimi kaydeder, önceki zamanlayıcıyı iptal eder ve yeni zamanlayıcıyı başlatır.
+`AppDelegate.applicationDidFinishLaunching()` Codex, Claude, Gemini ve Copilot için dört `NSStatusItem` oluşturur. Her öğenin kalıcı `autosaveName` değeri vardır. Dört gösterge de paneldeki kartlarla aynı paketlenmiş PNG simgelerini kullanır. `UsageStore.start()` veri okumayı ve seçilmiş dakika aralığındaki zamanlayıcıyı başlatır. `refreshMinutes` tercihi 1–10 aralığında değilse varsayılan 5 dakika kullanılır. `setRefreshMinutes()` seçimi kaydeder, önceki zamanlayıcıyı iptal eder ve yeni zamanlayıcıyı başlatır.
 
 Menü öğelerinden birini tıklamak ortak `NSPopover` panelini açar veya kapatır. Panel bir `NSHostingController` içindeki SwiftUI `LimitsPanel` görünümüdür. `PanelController.resizeToContent()` tam içeriği ayrı bir `NSHostingView` üzerinden ölçer ve AppKit panel boyutunu ekranın kullanılabilir yüksekliğine kadar büyütür veya küçültür. `PanelContent` yalnızca kaydırılabilir görünümü sağlar; sabit yükseklik veya SwiftUI ölçüm bildirimi kullanmaz. Hosting controller’ın otomatik boyut sınırları kapalıdır; eski minimum yükseklik korunmaz. Sağlayıcı veya dil değişimleri aynı ölçüm yolunu kullanır; sığmayan içerik kaydırılır. `PanelPlacement.fit()` pencereyi ekranın `visibleFrame` alanının sekiz piksel içine sığdırır. Farklı monitör başlangıç koordinatları da hesaba katılır.
 
@@ -36,6 +36,14 @@ Sıralama: `initialize` → `initialized` → `account/rateLimits/read`. `PipePr
 
 `UsageParser.codex()` önce `rateLimitsByLimitId.codex` alanını, ardından eski `rateLimits` biçimini destekler. `usedPercent`, `windowDurationMins`, Unix saniyesi olan `resetsAt` ve varsa `planType` okunur.
 
+## GitHub Copilot CLI
+
+Uygulama kurulu `copilot` komutunu `--headless --stdio --no-auto-update --disable-builtin-mcps` ile başlatır. CLI’nin kendi oturumuyla `account.getQuota` sorgusunu gönderir. Bu sorgu model çağrısı veya yeni bir sohbet başlatmaz. Menüde öncelikle `premium_interactions` kotası, yoksa sınırlı sohbet ve tamamlama kotaları gösterilir. Sınırsız kotalar yüzdeye dönüştürülmez.
+
+## Gemini (Antigravity)
+
+`agy` kuruluysa Gemini ilk açılışta etkinleşir. Her yenilemede `agy -p /usage` komutu kullanılır. `Gemini Models` satırları kalan yüzdeyi ve UTC yenilenme zamanını verir. Sıfır zaman damgasında yenilenme tarihi gizlenir. Oturum yönetimi Antigravity CLI üzerinden yürür.
+
 ## Claude akışı
 
 Claude sorgusu yalnızca kullanıcı bağlantıyı etkinleştirdiyse başlar. Kimlik bilgisi dosyası varsa önce dosya, yoksa `security find-generic-password` aracılığıyla Anahtar Zinciri okunur. `CLAUDE_CONFIG_DIR` tanımlıysa dosya konumu oradan türetilir; Finder’dan açılan uygulamalar Terminal ortam değişkenlerini otomatik almaz.
@@ -44,7 +52,7 @@ Yalnızca `claudeAiOauth.accessToken` kullanılır. Boş veya satır sonu içere
 
 İstek sabit HTTPS adresine `Authorization: Bearer` ve Anthropic beta başlığıyla gönderilir. `URLSessionConfiguration.ephemeral` kullanılır; disk önbelleği ve çerez deposu kapalıdır. `NoRedirect` HTTP yönlendirmelerini reddeder. TLS doğrulaması macOS’un varsayılan davranışıdır. İstek/yanıt zaman aşımı 20/25 saniyedir.
 
-`UsageParser.claude()` `utilization` alanını doğrudan yüzde kabul eder; kesir olarak tekrar çarpmaz. ISO 8601 zaman damgaları kesirli saniyeyle veya kesirsiz okunur. 401/403 oturum hatasıdır. 429 için sonraki sorgu en az 300 saniye ertelenir; sayısal `Retry-After` daha uzunsa o süre kullanılır. HTTP-tarihi biçimindeki `Retry-After` bu sürümde ayrıştırılmaz.
+`UsageParser.claude()` `utilization` alanını doğrudan yüzde kabul eder; kesir olarak tekrar çarpmaz. ISO 8601 zaman damgaları kesirli saniyeyle veya kesirsiz okunur. 401/403 oturum hatasıdır. 429 yanıtında sunucunun belirttiği süre veya HTTP tarihi beklenir. Süre belirtilmemişse bir sonraki yenilemede tekrar denenir. Sunucuya erişilemediğinde aynı yenileme döngüsü Claude Desktop’ın kaydettiği en güncel kota ölçümünü okur. Beş saatten eski ölçümler eski veri olarak işaretlenir. Birden fazla organizasyona ait kayıt varsa bu kaynak kullanılmaz. Panel ölçüm zamanını gösterir.
 
 ## Eşzamanlılık ve veri saklama
 
@@ -54,7 +62,7 @@ Son başarılı anlık görüntü ve hata bellekte tutulur. Yeni okuma başarıs
 
 `UserDefaults` sağlayıcıların görünürlüğünü, Claude bağlantı tercihini, otomatik güncelleme aralığını ve dil seçimini tutar; AppKit ayrıca menü öğesi konumlarını yönetebilir. Kullanım yüzdeleri ve hesaplanan token toplamları uygulama tarafından diske yazılmaz. Uygulama mevcut oturum dosyalarını değiştirmez ve token yenilemez.
 
-Sağlayıcı görünürlüğü yalnızca `setCodexVisible()` / `setClaudeVisible()` üzerinden değiştirilir; son açık sağlayıcı kapatılamaz. Kayıtlı iki tercih de kapalıysa başlangıçta Codex açılarak kayıt onarılır. Kapalı sağlayıcı için yeni sorgu başlatılmaz. Devam eden sorgu tamamlanabilir; görünürlük değişiminden önce başlayan sorguların sonucu veya hatası uygulanmaz. Panelin dayandığı menü öğesi gizleniyorsa panelin dayanağı açık kalan öğeye taşınır.
+Sağlayıcı görünürlüğü yalnızca `setCodexVisible()` / `setClaudeVisible()` / `setGeminiVisible()` / `setCopilotVisible()` üzerinden değiştirilir; son açık sağlayıcı kapatılamaz. Tüm tercihler kapalıysa başlangıçta Codex açılarak kayıt onarılır. Kapalı sağlayıcı için yeni sorgu başlatılmaz. Devam eden sorgu tamamlanabilir; görünürlük değişiminden önce başlayan sorguların sonucu veya hatası uygulanmaz. Panelin dayandığı menü öğesi gizleniyorsa panelin dayanağı açık kalan öğeye taşınır.
 
 ## Sınırlar ve güven varsayımları
 
@@ -69,8 +77,14 @@ Sağlayıcı görünürlüğü yalnızca `setCodexVisible()` / `setClaudeVisible
 
 `Localization.swift` yedi dilin metinlerini, biçimlendirme yer tutucularını ve tarih yerellerini içerir. `UsageStore.setLanguage()` tercihi kaydeder ve görünümü günceller. Sağlayıcı hataları metin yerine hata olarak saklanır; mevcut hata ve kota başlıkları dil değiştiğinde yeni bir sorgu gerektirmeden çevrilir. Sistem hataları genel, çevrilmiş bir okuma hatasıyla gösterilir.
 
+## Maskotların durum takibi
+
+`ActivityMonitor`, FSEvents ile yerel kayıt değişikliklerini izler. Akış başlatılamazsa üç saniyede bir yeniden tarar. Claude Code, Codex ve Copilot CLI için JSONL dosyasında okuma konumunu saklar. Codex’te `thread_history_1.sqlite` ve `state_5.sqlite` salt okunur açılır. Masaüstü ve terminal turları oturum dosyasının yoluna göre eşleştirilir. Alt ajanlar atlanır. Etkin turun dosya konumu biliniyorsa bekleyen soruları geri yüklemek için o noktadan itibaren 512 KiB parçalar halinde okuma yapılır. Bitiş kaydı aynı oturumdaki açık soruyu kapatır. Onay işareti 20 saniye görünür. Eski sorunun yeniden görünmesini önlemek için sorgu son 30 dakikadaki bitiş kayıtlarını kapsar. Codex çalışırken veya yanıt beklerken kaçırılan dosya bildirimlerini yakalamak için iki saniyede bir durum ve etkin günlüklerin yeni satırları kontrol edilir. Aynı turun bitiş kaydı, veritabanındaki eski çalışma durumuna göre önceliklidir. Onay simgesi kaybolduğunda bu öncelik korunur. Yeni tur, başlangıç zamanı ve günlükteki konumuyla ayırt edilir. Veritabanı yoksa günlük izleme sürer. Antigravity günlükleri yeniden yazılabildiğinden son 512 KiB tekrar okunur. Yanıtların `created_at` alanı tur başlangıcını gösterdiğinde bitiş zamanı için dosyanın değişim saati kullanılır.
+
+`DesktopActivity` Claude Desktop’ın `IndexedDB/https_claude.ai_0.indexeddb.blob` dizininde değişen dosyaların en fazla ilk 16 KiB’ını okur. Chromium Snappy verisinin en çok 8 KiB’ını bellekte açarak konuşma listesindeki durum ve zaman alanlarını çıkarır. Antigravity için `antigravity`, `antigravity-cli` ve `antigravity-ide` dizinlerindeki `conversation_summaries.db` dosyalarından salt okunur sorguyla durum alanlarını alır. Bu özel biçimler değişebilir. Çalışma sırasında yerel kayıt oluşmazsa hareket ancak durum kaydedildiğinde başlayabilir. Durum izleyicisi ileti içeriğini kaydetmez ve ağa göndermez.
+
 ## Yerel token geçmişi
 
-`TokenHistory.swift` bugün dahil son 7 takvim gününün sayaçlarını yerel JSONL dosyalarından akış halinde okur. Codex’te ardışık kümülatif sayaç farkları, Claude’da mesaj kimliğine göre birleştirilen sayaçlar kullanılır. Aynı Codex olayının fork / arşiv kopyaları ve Claude’un tekrarlanan çıktı parçaları tek sayılır. Guardian güvenlik oturumları ve sentetik mesajlar hariçtir. `UsageStore` bu okuma işini arka planda, açık sağlayıcılar için yenilemeyle birlikte çalıştırır; kapatılıp açılmadan önce başlamış sonuçlar uygulanmaz. Oturum metinleri saklanmaz, günlüğe yazılmaz veya ağa gönderilmez. Hesaplanan tutar API ücret tarifesine göre bir tahmindir; ayrıntılar `TOKEN_USAGE.md` içindedir.
+`TokenHistory.swift` bugün dahil son 7 takvim gününün sayaçlarını yerel JSONL dosyalarından akış halinde okur. Gemini için agy adımları, Copilot için ise salt okunur SQLite tablosundaki kullanım olayları sayılır. Codex’te ardışık kümülatif sayaç farkları, Claude’da mesaj kimliğine göre birleştirilen sayaçlar kullanılır. Aynı Codex olayının fork / arşiv kopyaları ve Claude’un tekrarlanan çıktı parçaları tek sayılır. Guardian güvenlik oturumları ve sentetik mesajlar hariçtir. `UsageStore` bu okuma işini arka planda, açık sağlayıcılar için yenilemeyle birlikte çalıştırır; kapatılıp açılmadan önce başlamış sonuçlar uygulanmaz. Oturum metinleri saklanmaz, günlüğe yazılmaz veya ağa gönderilmez. Copilot’ta bildirilen AI kredileri, diğer sağlayıcılarda standart API fiyatları kullanılır. Ayrıntılar `TOKEN_USAGE.md` içindedir.
 
 Haftalık token ve USD toplamları aynı günlük kovaların toplamıdır. `DailyTokenUsage` gün başlangıcı, token, USD ve fiyatı bilinmeyen token sayılarını tutar. Takvim sınırı `Calendar.startOfDay` ve takvim günü ekleme ile hesaplanır; sabit saat hesabı yapılmaz. Günlük grafik ve tablo boş günleri de içerir.

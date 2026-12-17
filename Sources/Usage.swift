@@ -9,6 +9,7 @@ struct UsageWindow: Identifiable, Equatable {
     let title: String
     let used: Double
     let reset: Date?
+    var allowance: String? = nil
 
     var remaining: Double { max(0, min(100, 100 - used)) }
     var percentText: String { "\(Int(remaining.rounded()))%" }
@@ -18,6 +19,11 @@ struct UsageSnapshot {
     let windows: [UsageWindow]
     let plan: String?
     let fetchedAt: Date
+    var fromClaudeDesktop = false
+
+    var staleDesktopReading: Bool {
+        fromClaudeDesktop && Date().timeIntervalSince(fetchedAt) >= 5 * 3600
+    }
 
     // The menu bar shows the tightest general limit, excluding model-specific caps.
     var remaining: Double? {
@@ -72,6 +78,53 @@ enum UsageParser {
         return UsageSnapshot(windows: windows, plan: bucket["planType"] as? String, fetchedAt: Date())
     }
 
+    static func copilot(_ result: [String: Any]) throws -> UsageSnapshot {
+        let snapshots = result["quotaSnapshots"] as? [String: Any] ?? [:]
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        var windows: [UsageWindow] = []
+        for key in ["premium_interactions", "chat", "completions"] {
+            guard let raw = snapshots[key] as? [String: Any],
+                  raw["isUnlimitedEntitlement"] as? Bool != true,
+                  let remaining = number(raw["remainingPercentage"]), (0...100).contains(remaining) else { continue }
+            let credits = raw["tokenBasedBilling"] as? Bool == true
+            let title = key == "premium_interactions" ? (credits ? "AI kredileri" : "Premium istekler") : key.capitalized
+            let reset = (raw["resetDate"] as? String).flatMap { formatter.date(from: $0) ?? ISO8601DateFormatter().date(from: $0) }
+            var window = UsageWindow(id: windows.isEmpty ? "primary" : "secondary", title: title, used: 100 - remaining, reset: reset)
+            if let total = number(raw["entitlementRequests"]), total > 0, let used = number(raw["usedRequests"]), used >= 0 {
+                window.allowance = "\(max(0, total - used).formatted()) / \(total.formatted())"
+            }
+            windows.append(window)
+            if key == "premium_interactions" { break }
+        }
+        guard !windows.isEmpty else { throw UsageError.message("Copilot sayısal kota döndürmedi.") }
+        return UsageSnapshot(windows: windows, plan: nil, fetchedAt: Date())
+    }
+
+    static func gemini(_ data: Data) throws -> UsageSnapshot {
+        var windows: [UsageWindow] = []
+        let formatter = ISO8601DateFormatter()
+        for line in String(decoding: data, as: UTF8.self).split(whereSeparator: \.isNewline) {
+            let fields = line.components(separatedBy: "\t").map { $0.trimmingCharacters(in: .whitespaces) }
+            // agy also reports independent Claude/GPT quotas in the same output.
+            guard fields.count >= 3, fields[0] == "Gemini Models", fields[2].hasSuffix("%"),
+                  let remaining = Double(fields[2].dropLast()), (0...100).contains(remaining) else { continue }
+            let id: String
+            let title: String
+            switch fields[1] {
+            case "Five Hour Limit Remaining": id = "five_hour"; title = "5 saatlik"
+            case "Weekly Limit Remaining": id = "seven_day"; title = "Haftalık"
+            default: continue
+            }
+            guard !windows.contains(where: { $0.id == id }) else { continue }
+            let reset = fields.count > 3 ? formatter.date(from: fields[3]) : nil
+            windows.append(UsageWindow(id: id, title: title, used: 100 - remaining,
+                                       reset: reset.flatMap { $0.timeIntervalSince1970 > 0 ? $0 : nil }))
+        }
+        guard !windows.isEmpty else { throw UsageError.message("Gemini kotası okunamadı. agy oturumunu kontrol et.") }
+        return UsageSnapshot(windows: windows.sorted { $0.id < $1.id }, plan: nil, fetchedAt: Date())
+    }
+
     static func claude(_ data: Data, plan: String?) throws -> UsageSnapshot {
         let raw = try object(data)
         var windows: [UsageWindow] = []
@@ -89,6 +142,27 @@ enum UsageParser {
         }
         guard !windows.isEmpty else { throw UsageError.message("Claude bu hesap için limit yüzdesi döndürmedi.") }
         return UsageSnapshot(windows: windows, plan: plan, fetchedAt: Date())
+    }
+
+    static func desktopQuota(_ data: Data, now: Date = Date()) -> UsageSnapshot? {
+        guard let root = try? object(data), number(root["version"]) == 2,
+              let samples = root["samples"] as? [[String: Any]], !samples.isEmpty,
+              let org = samples.first?["org"] as? String, !org.isEmpty,
+              samples.allSatisfy({ $0["org"] as? String == org }) else { return nil }
+        var latest: UsageSnapshot?
+        for sample in samples {
+            guard let milliseconds = number(sample["t"]), let usage = sample["u"] as? [String: Any],
+                  let short = number(usage["fh"]), (0...100).contains(short),
+                  let weekly = number(usage["sd"]), (0...100).contains(weekly) else { continue }
+            let date = Date(timeIntervalSince1970: milliseconds / 1000)
+            guard date <= now,
+                  date > (latest?.fetchedAt ?? .distantPast) else { continue }
+            latest = UsageSnapshot(windows: [
+                UsageWindow(id: "five_hour", title: "5 saatlik", used: short, reset: nil),
+                UsageWindow(id: "seven_day", title: "Haftalık", used: weekly, reset: nil)
+            ], plan: nil, fetchedAt: date, fromClaudeDesktop: true)
+        }
+        return latest
     }
 
     static func claudeCredentials(_ data: Data) throws -> (token: String, plan: String?) {

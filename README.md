@@ -1,33 +1,28 @@
 # Claude & Codex Limits
 
-macOS menü çubuğunda Codex ve Claude aboneliğinin kalan limitlerini gösteren, Swift / SwiftUI / AppKit ile yazılmış bağımsız uygulama. macOS 13 veya üzeri gerekir. DMG hem Apple Silicon hem Intel mimarilerini içerir. Arayüz Türkçe, İngilizce, İspanyolca, Japonca, basitleştirilmiş Çince, Almanca ve Fransızca destekler. Üç nokta menüsündeki dil seçimi kaydedilir.
+macOS menü çubuğunda Codex, Claude, Gemini (Antigravity) ve GitHub Copilot CLI için kalan limitleri gösteren, Swift / SwiftUI / AppKit ile yazılmış bağımsız uygulama. macOS 13 veya üzeri gerekir. DMG hem Apple Silicon hem Intel mimarilerini içerir. Arayüz Türkçe, İngilizce, İspanyolca, Japonca, basitleştirilmiş Çince, Almanca ve Fransızca destekler. Üç nokta menüsündeki dil seçimi kaydedilir.
 
 ## GNOME top bar version
 
 A separate Linux GNOME Shell extension is available in [`gnome/`](gnome/README.md), with the same provider logos, dark cards, expandable details, weekly token charts and saved settings. Build/install instructions and current verification limits are documented there. Download the [GNOME 1.0.0-alpha.1 pre-release](https://github.com/Mermalat/AI-limitshower-for-mac/releases/tag/gnome-v1.0.0-alpha.1). This is an installable development port; live GNOME rendering has not yet been verified.
 
-## Latest macOS release: v1.3.0
+## Latest macOS release · [v1.4.0](https://github.com/Mermalat/AI-limitshower-for-mac/releases/tag/v1.4.0)
 
-Version 1.3.0 adds **weekly token usage and estimated USD API costs** separately for Codex and Claude. Each provider includes a daily bar chart and a table with dates, exact token counts, and dollar estimates for today and the preceding six local calendar days.
+Track **Codex, Claude, Gemini (Antigravity) and GitHub Copilot CLI** from the menu bar. Animated mascots show when a task is running, needs input or has finished. Each mascot sleeps after 30 minutes without activity.
 
-- Show or hide the token section from the three-dot menu; the preference is saved.
-- Expand each provider with its header arrow. Collapsed cards keep the remaining quota visible.
-- Resizing now updates the content and window together to prevent overlapping text and charts. The arrow still rotates smoothly.
-- Totals are computed from local session logs. Dollar amounts are estimated API equivalents, **not invoices or subscription charges**. See [how token usage is calculated](docs/TOKEN_USAGE.md).
+Each provider card includes seven days of local token history and estimated USD costs. See the [release notes](docs/RELEASE_1.4.0.md) and [token counting guide](docs/TOKEN_USAGE.md).
 
-Weekly history scans now release temporary parsing objects per 64 KiB chunk. In the measured stress test, peak resident memory fell from 276 MiB to 12 MiB. See [measurements and limitations](docs/PERFORMANCE.md).
-
-Download the [v1.3.0 macOS release](https://github.com/Mermalat/AI-limitshower-for-mac/releases/tag/v1.3.0). The app is named **AIlimitshower** and has a rocket icon for Finder and Raycast.
+[Download the universal DMG for Apple Silicon and Intel](https://github.com/Mermalat/AI-limitshower-for-mac/releases/download/v1.4.0/TopBarClaudeCodexLimits-1.4.0-universal.dmg) · macOS 13 or later
 
 ### Interface preview
 
 <img src="docs/images/weekly-usage-preview.jpg" alt="Weekly token usage chart, daily costs, and collapsible provider cards" width="370" />
 
-*Actual application UI with sample data, shown in English. No personal usage data is included.*
+*Weekly chart in v1.3.0 with sample data. The current release adds mascots and two more providers.*
 
 ## DMG ile kurulum
 
-[Releases](https://github.com/Mermalat/AI-limitshower-for-mac/releases) bölümünden `TopBarClaudeCodexLimits-1.3.0-universal.dmg` dosyasını indir, aç ve uygulamayı **Applications / Uygulamalar** klasörüne sürükle. Uygulamayı bu klasörden aç; Dock simgesi bulunmaz, menü çubuğunda iki gösterge görünür.
+[Releases](https://github.com/Mermalat/AI-limitshower-for-mac/releases) bölümünden `TopBarClaudeCodexLimits-1.4.0-universal.dmg` dosyasını indir, aç ve uygulamayı **Applications / Uygulamalar** klasörüne sürükle. Uygulamayı bu klasörden aç; Dock simgesi bulunmaz, menü çubuğunda seçtiğin sağlayıcılar görünür.
 
 Bu sürüm yerel olarak imzalanmıştır; Developer ID imzası ve Apple noter onayı içermez. Başka bir Mac’te ilk açılışta Gatekeeper uyarısı çıkabilir. Ayrıntılar ve Apple’ın resmî yönergesi [kurulum rehberinde](docs/INSTALL.md) bulunur. Codex CLI / Claude Code pakete dahil değildir; mevcut oturumların gerekir.
 
@@ -47,21 +42,40 @@ Kaynaklardan tekrar derlemek: `./build.sh`. Apple Command Line Tools (`xcode-sel
 
 ## Gösterge
 
-- Menü çubuğunda Codex ve Claude için iki ayrı standart gösterge bulunur; ikisinden birini tıklayarak paneli açabilirsin. Menü çubuğunda ve panelde orijinal simgeler kullanılır. Yüzdeler **kalan** kotadır. Simgeler sağlanan `codex-2.svg` ve `claude-code.svg` dosyalarından oluşturulur; SVG kaynakları ve PNG karşılıkları `Assets/` içinde saklanır.
-- Menü çubuğunda kısa dönem ve haftalık genel limitlerden **en düşük kalan yüzde** görünür. İkisinden herhangi biri tükenirse o sağlayıcı için gösterge %0 olur.
+- Menü çubuğundaki Codex, Claude, Gemini veya Copilot göstergesine tıklayarak paneli açabilirsin. Menü çubuğunda ve panelde sağlayıcı maskotları görünür. Yüzdeler **kalan** kotadır. Codex, Claude, Gemini ve Copilot simgelerinin şeffaf SVG kaynakları ve PNG karşılıkları `Assets/` içinde saklanır.
+- Copilot, kurulu GitHub Copilot CLI oturumundan kalan plan yüzdesini, varsa kredi veya premium istek miktarını ve yenilenme tarihini okur. Oturum açmak için `copilot login` kullanabilirsin.
+- Codex, Claude ve Gemini için menü çubuğunda kısa dönem ve haftalık genel limitlerden **en düşük kalan yüzde** görünür. İkisinden herhangi biri tükenirse o sağlayıcı için gösterge %0 olur.
+- Gemini, kurulu Antigravity CLI üzerinden `agy -p /usage` ile 5 saatlik ve haftalık kotaları okur. Üç nokta menüsünden açıp kapatabilirsin.
+- Claude sunucusuna erişilemediğinde son Claude Desktop ölçümü kullanılır. Beş saatten eski bir ölçümde `!` görünür. Karttaki **Claude Desktop’ı aç ve yenile** düğmesiyle son ölçümü tekrar kontrol edebilirsin.
 - Panelde her pencere ayrı görünür. Claude verisinde varsa Sonnet ve Opus haftalık limitleri de listelenir.
 - Yeşil / bakır normal, turuncu %30 ve altı, kırmızı %10 ve altı kalan kotadır.
 - `—`: veri henüz okunmadı veya bağlantı kurulmadı. Eksik veri %0 kabul edilmez.
 - `!`: son başarılı okuma gösteriliyor; yeni sorgu başarısız oldu. Panelde “Eski veri” ve son başarılı güncelleme saati bulunur.
 - Yenilenme saatleri Mac’in yerel saat dilimindedir. Yenilenme zamanı geçince uygulama yeni veri gelmeden kotayı kendiliğinden %100 yapmaz.
 
-Uygulama açıldığında ve ardından seçtiğin aralıkta limitleri sorgular. Panelin altındaki güncelleme yazısını tıklayarak 1–10 dakika arasında seçim yapabilirsin; varsayılan 5 dakikadır. Seçim yeniden açılışta korunur; değiştirince yeni süre o andan itibaren başlar. Yenile düğmesi en sık 30 saniyede bir çalışır. Claude HTTP 429 döndürürse en az beş dakika ve varsa daha uzun `Retry-After` süresi boyunca manuel sorgular da bekletilir. Sonuçlar yalnızca bellekte saklanır.
+Uygulama açıldığında ve ardından seçtiğin aralıkta limitleri sorgular. Panelin altındaki güncelleme yazısını tıklayarak 1–10 dakika arasında seçim yapabilirsin; varsayılan 5 dakikadır. Seçim yeniden açılışta korunur; değiştirince yeni süre o andan itibaren başlar. Yenile düğmesi en sık 30 saniyede bir çalışır. Claude HTTP 429 döndürürse `Retry-After` süresi boyunca sunucu sorguları bekletilir. Sonuçlar yalnızca bellekte saklanır.
 
 Panelin yüksekliği görünen içeriğe göre ayarlanır: tek sağlayıcıda küçülür, ikinci sağlayıcı açıldığında büyür. Dil değişimindeki satır kaydırmaları da hesaba katılır. Ekrana sığmayan içerik kaydırılabilir; panel ekran sınırları içinde kalır.
 
+## Maskotlar
+
+Menü çubuğunda ve kartlarda Codex, Claude Code, Gemini (agy) ve Copilot CLI için ayrı maskotlar görünür. Kalan kota yüzdeleri yerinde kalır.
+
+- **Boşta** maskot son kullanımdan itibaren 30 dakika boyunca normal pozunda sabit durur. Her sağlayıcının süresi ayrıdır.
+- **Uyuyor** durumuna 30 dakika etkinlik olmadığında geçer. Z harfleri nefes hareketiyle birlikte yavaşça yükselip alçalır. macOS’ta Hareketi Azalt açıksa uyku pozu sabit kalır.
+- **Çalışıyor** durumunda hareket eder. macOS’ta Hareketi Azalt açıksa çalışma karesi sabit kalır.
+- **Yanıt bekliyor** durumunda maskotun üzerinde turuncu bir soru işareti görünür.
+- **Tamamlandı** durumunda kısa bir bitiş hareketi oynar. Yeşil onay işareti 20 saniye kalır. Claude damalı bayrak kaldırır.
+
+ChatGPT masaüstündeki Codex oturumları ve terminaldeki Codex CLI aynı mavi maskotu kullanır. Uygulama yerel Codex günlüklerini ve varsa salt okunur tur veritabanını izler. Bir oturum bitip diğeri çalışmaya devam ettiğinde menüde animasyonla birlikte ✓ görünür. Açık bir soru veya onay istemi önceliklidir. Codex kaydı üretmeyen standart bulut sohbetleri bu takibe dahil değildir.
+
+Claude Desktop Sohbet için uygulama yerel konuşma listesindeki çalışma, yanıt bekleme ve tamamlanma zamanlarını izler. Claude Code oturum günlükleri de izlenir. Gemini için Antigravity masaüstü, IDE ve CLI oturumlarının durum özetleri ve günlükleri kullanılır. Durum takibi kota yenilemesini beklemez. Masaüstü uygulaması yalnızca son durumu diske yazarsa kısa yanıtlarda doğrudan tamamlanma göstergesi görünebilir.
+
+Durum, bu Mac’teki yerel oturum kayıtlarına dayanır. Codex’te görev bittiğinde o görevin soru işareti kalkar. Diğer sağlayıcılarda oturum günlüğünde soru işaretiyle biten bir yanıt 20 saniyeliğine soru olarak gösterilir. Bu tahmin, devam eden başka bir işi gizlemez. Günlüğe yazılmayan sorular ve izin pencereleri algılanamayabilir. Tamamlanma, bir yanıt turunun sona erdiğini belirtir. Aynı sağlayıcıdaki açık oturumlardan biri yanıt beklerken soru işareti önceliklidir.
+
 ## Token kullanımı
 
-Her sağlayıcı kartında **Son 7 gün · token kullanımı** bölümü vardır. Üç nokta menüsündeki **Token bölümünü kapat / aç** seçeneği iki sağlayıcının token toplamını, grafiğini ve günlük tablosunu birlikte gizler veya gösterir. Seçim kaydedilir; kapalıyken token geçmişi taranmaz. Bugün dahil son 7 takvim gününün token toplamı bu Mac’teki Codex / Claude Code oturum kayıtlarından okunur; dolar tutarı standart API fiyatlarıyla **tahmini karşılıktır**, gerçek fatura veya abonelik ücreti değildir. Her sağlayıcı için günlük sütun grafiği ve altında tarih, tam token sayısı ve USD karşılığı bulunur. Günler Mac’in yerel saatine göre ayrılır; kullanım olmayan günler sıfır gösterilir. Girdi, çıktı, önbellekten okuma ve yazma ayrı hesaplanır. Kullanım kayıtları dışarı gönderilmez. Bulunamayan kayıtlar ve fiyatı bilinmeyen modeller ayrıca belirtilir. Fiyatlar 12 Ekim 2026’da doğrulanmıştır; ayrıntılar [token hesabı belgesinde](docs/TOKEN_USAGE.md).
+Dört sağlayıcının kartlarında **Son 7 gün · token kullanımı** bölümü vardır. Üç nokta menüsündeki **Token bölümünü kapat / aç** seçeneği açık sağlayıcıların token toplamını, grafiğini ve günlük tablosunu birlikte gizler veya gösterir. Seçim kaydedilir; kapalıyken token geçmişi taranmaz. Bugün dahil son 7 takvim gününün token toplamı bu Mac’teki yerel oturum kayıtlarından okunur. Copilot için bildirilen AI kredilerinin dolar karşılığı, diğerlerinde standart API fiyatlarına göre tahmini tutar gösterilir. Her sağlayıcı için günlük sütun grafiği ve altında tarih, tam token sayısı ve USD karşılığı bulunur. Günler Mac’in yerel saatine göre ayrılır; kullanım olmayan günler sıfır gösterilir. Girdi, çıktı, önbellekten okuma ve yazma ayrı hesaplanır. Kullanım kayıtları dışarı gönderilmez. Bulunamayan kayıtlar ve fiyatı bilinmeyen modeller ayrıca belirtilir. Fiyatlar ve kapsam [token hesabı belgesinde](docs/TOKEN_USAGE.md).
 
 ## Hesap bağlantıları
 
@@ -85,11 +99,11 @@ Bu Mac’te eski `local.TopBarClaudeCodexLimits` kimliğiyle menü öğeleri gö
 
 ## Kart ayrıntıları
 
-Codex ve Claude kartları başlangıçta kompakt görünür. Kart başlığındaki aşağı oka basınca limitler ve açıksa token toplamı, grafik ve günlük tablo açılır. Metin ve grafiklerin üst üste binmemesi için içerik ve pencere boyutu doğrudan güncellenir; yalnızca ok yaklaşık 0,25 saniyede yumuşakça döner. Aynı ok ayrıntıları kapatır; iki kart birbirinden bağımsızdır. Kapalı kartta kalan yüzde görünür. macOS’ta Hareketi Azalt ayarı açıksa animasyon uygulanmaz.
+Sağlayıcı kartları başlangıçta kompakt görünür. Kart başlığındaki aşağı oka basınca limitler ve açıksa token toplamı, grafik ve günlük tablo açılır. Metin ve grafiklerin üst üste binmemesi için içerik ve pencere boyutu doğrudan güncellenir; yalnızca ok yaklaşık 0,25 saniyede yumuşakça döner. Aynı ok ayrıntıları kapatır; iki kart birbirinden bağımsızdır. Kapalı kartta kalan yüzde görünür. macOS’ta Hareketi Azalt ayarı açıksa animasyon uygulanmaz.
 
 ## Sağlayıcı seçimi
 
-Panelin sağ altındaki üç nokta menüsünden **Codex’i kapat / aç** ve **Claude’u kapat / aç** seçeneklerini kullanabilirsin. Kapalı sağlayıcının menü çubuğu göstergesi ve kartı gizlenir, yeni sorguları durur. En az bir sağlayıcı açık kalır; son açık sağlayıcının kapatma seçeneği pasiftir. Seçimler yeniden açılışta korunur. Claude göstergesini açmak bağlantı izni vermez; ilk bağlantı için paneldeki etkinleştirme düğmesini kullanmalısın. Önceden verilmiş bağlantı izni korunur.
+Panelin sağ altındaki üç nokta menüsünden her sağlayıcıyı ayrı ayrı açıp kapatabilirsin. Kapalı sağlayıcının menü çubuğu göstergesi ve kartı gizlenir, yeni sorguları durur. En az bir sağlayıcı açık kalır; son açık sağlayıcının kapatma seçeneği pasiftir. Seçimler yeniden açılışta korunur. Claude göstergesini açmak bağlantı izni vermez; ilk bağlantı için paneldeki etkinleştirme düğmesini kullanmalısın. Önceden verilmiş bağlantı izni korunur.
 
 ## Başlangıç ve çıkış
 

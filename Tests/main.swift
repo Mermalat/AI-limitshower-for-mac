@@ -3,11 +3,22 @@
 
 import Foundation
 import CoreGraphics
+import SQLite3
 
 func json(_ text: String) throws -> [String: Any] { try UsageParser.object(Data(text.utf8)) }
 func rejects(_ body: () throws -> Void) {
     do { try body(); fatalError("Geçersiz veri kabul edildi") } catch { }
 }
+
+let copilot = try UsageParser.copilot(json("""
+{"quotaSnapshots":{"chat":{"isUnlimitedEntitlement":true,"remainingPercentage":100},
+ "premium_interactions":{"tokenBasedBilling":true,"entitlementRequests":200,"usedRequests":50,
+ "remainingPercentage":75,"resetDate":"2027-01-01T00:00:00.000Z"}}}
+"""))
+assert(copilot.remaining == 75 && copilot.windows.first?.allowance == "150 / 200")
+assert(copilot.windows.first?.reset == ISO8601DateFormatter().date(from: "2027-01-01T00:00:00Z"))
+rejects { _ = try UsageParser.copilot(["quotaSnapshots": ["chat": ["isUnlimitedEntitlement": true, "remainingPercentage": 100]]]) }
+rejects { _ = try UsageParser.copilot(["quotaSnapshots": ["premium_interactions": ["remainingPercentage": 101]]]) }
 
 let codex = try UsageParser.codex(json("""
 {"rateLimits":{"primary":{"usedPercent":99}},"rateLimitsByLimitId":{"codex":{"planType":"plus","primary":{"usedPercent":24,"windowDurationMins":300,"resetsAt":1791650228},"secondary":{"usedPercent":9,"windowDurationMins":10080}}}}
@@ -41,7 +52,27 @@ assert(UsageWindow(id: "test", title: "", used: 120, reset: nil).remaining == 0)
 assert(UsageParser.number(true) == nil)
 assert(UsageParser.number(Double.nan) == nil)
 
+let gemini = try UsageParser.gemini(Data("""
+Gemini Models\tWeekly Limit Remaining\t83%\t2026-12-24T13:38:00Z
+Gemini Models\tFive Hour Limit Remaining\t0%\t1970-01-01T00:00:00Z
+Claude and GPT models\tWeekly Limit Remaining\t100%\t1970-01-01T00:00:00Z
+""".utf8))
+assert(gemini.windows.map(\.remaining) == [0, 83] && gemini.remaining == 0)
+assert(gemini.windows.first?.reset == nil && gemini.windows.last?.reset == ISO8601DateFormatter().date(from: "2026-12-24T13:38:00Z"))
+rejects { _ = try UsageParser.gemini(Data("Gemini Models\tWeekly Limit Remaining\t101%".utf8)) }
+rejects { _ = try UsageParser.gemini(Data("Claude and GPT models\tWeekly Limit Remaining\t51%".utf8)) }
+
 let future = Int(Date().addingTimeInterval(3600).timeIntervalSince1970 * 1000)
+let sampleTime = Date(timeIntervalSince1970: 1_700_000_000)
+let sampleData = Data(#"{"version":2,"samples":[{"org":"one","t":1700000000000,"u":{"fh":2,"sd":9}}]}"#.utf8)
+let desktop = UsageParser.desktopQuota(sampleData, now: sampleTime)
+assert(desktop?.remaining == 91 && desktop?.fetchedAt == sampleTime && desktop?.fromClaudeDesktop == true)
+let oldDesktop = UsageParser.desktopQuota(sampleData, now: sampleTime.addingTimeInterval(28 * 3600))
+assert(oldDesktop?.remaining == 91 && oldDesktop?.fetchedAt == sampleTime, "Keep the last known Claude reading after 24 hours")
+assert(UsageParser.desktopQuota(sampleData, now: sampleTime.addingTimeInterval(-1)) == nil)
+assert(Providers.retryDate(nil, now: sampleTime) == sampleTime)
+assert(Providers.retryDate("30", now: sampleTime) == sampleTime.addingTimeInterval(30))
+assert(Providers.retryDate("Tue, 14 Nov 2023 22:14:20 GMT", now: sampleTime) == sampleTime.addingTimeInterval(60))
 let validCredentials = Data("""
 {"claudeAiOauth":{"accessToken":"fake-token-for-test","expiresAt":\(future),"scopes":["user:profile"],"subscriptionType":"pro"},"mcpOAuth":{"irrelevant":{"accessToken":"wrong-token"}}}
 """.utf8)
@@ -184,9 +215,52 @@ let dstNow = ISO8601DateFormatter().date(from: "2026-11-02T12:00:00Z")!
 let dst = TokenHistory.read(.claude, now: dstNow, roots: [], calendar: dstCalendar)
 assert(dst.days.count == 7)
 assert(dst.days[6].date.timeIntervalSince(dst.days[0].date) == 145 * 3600)
+// The first cumulative counter in a fork includes work performed in its parent.
+var forkEvent = codexEvent("2026-10-12T11:30:00Z", 9000, 5000, 500)
+forkEvent["payload"] = ["type": "token_count", "info": [
+    "total_token_usage": ["input_tokens": 9000, "cached_input_tokens": 5000, "output_tokens": 500],
+    "last_token_usage": ["input_tokens": 100, "cached_input_tokens": 50, "output_tokens": 10]]]
+try writeHistory("inherited", [["type": "session_meta", "payload": ["forked_from_id": "parent"]],
+                               ["type": "turn_context", "payload": ["model": "gpt-6.3-astra"]], forkEvent, forkEvent])
+let inherited = TokenHistory.read(.codex, now: historyNow, roots: [historyRoot], calendar: historyCalendar)
+assert(inherited.tokens == week.tokens + 110, "A fork must not charge the parent’s token baseline again")
+assert(abs(inherited.usd - week.usd - 0.00082) < 1e-10)
+// An oversized unrelated row must not hide all subsequent requests in the same log.
+let largeFile = historyRoot.appendingPathComponent("oversized.jsonl")
+var large = Data(repeating: 32, count: 16_777_217)
+large.append(10)
+large.append(try JSONSerialization.data(withJSONObject: claudeEvent("after-large", "claude-opus-5-5", 20)))
+large.append(10)
+try large.write(to: largeFile)
+let afterLarge = TokenHistory.read(.claude, now: historyNow, roots: [historyRoot], calendar: historyCalendar)
+assert(afterLarge.incomplete && afterLarge.tokens == partialHistory.tokens + 170)
+let agyLogs = "session/.system_generated/logs"
+try FileManager.default.createDirectory(at: historyRoot.appendingPathComponent(agyLogs), withIntermediateDirectories: true)
+let step: [String: Any] = ["type": "PLANNER_RESPONSE", "step_index": 1, "created_at": "2026-10-11T00:30:00Z",
+                           "model": "gemini-4-neon-high", "input_tokens": 100, "cache_read_tokens": 200, "output_tokens": 30]
+try writeHistory(agyLogs + "/transcript", [step, step])
+try writeHistory(agyLogs + "/transcript_full", [step])
+let geminiHistory = TokenHistory.read(.gemini, now: historyNow, roots: [historyRoot], calendar: historyCalendar)
+assert(geminiHistory.tokens == 330 && geminiHistory.days[5].tokens == 330)
+assert(abs(geminiHistory.usd - 0.00078) < 1e-10)
+let database = historyRoot.appendingPathComponent("session-store.db")
+var db: OpaquePointer?
+assert(sqlite3_open(database.path, &db) == SQLITE_OK)
+let sql = """
+CREATE TABLE assistant_usage_events(created_at TEXT,input_tokens INTEGER,output_tokens INTEGER,cache_read_tokens INTEGER,total_nano_aiu INTEGER);
+INSERT INTO assistant_usage_events VALUES ('2026-10-06T00:00:00.000Z',1000,200,400,1500000000),
+ ('2026-10-12 00:10:00',300,20,200,NULL), ('2026-10-05 23:59:59',1000,200,0,0),
+ ('2026-10-12T12:00:00.001Z',1000,200,0,0);
+"""
+assert(sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK)
+sqlite3_close(db)
+let cliHistory = TokenHistory.read(.copilot, now: historyNow, roots: [database], calendar: historyCalendar)
+assert(cliHistory.tokens == 1520 && cliHistory.days[0].tokens == 1200 && cliHistory.days[6].tokens == 320)
+assert(cliHistory.usd == 0.015 && cliHistory.unpricedTokens == 320 && !cliHistory.incomplete)
+print("PASS: Copilot quota, credits, SQLite history, Gemini transcripts and inherited Codex counters.")
 print("PASS: seven local calendar days, daily token/USD sums, empty days, midnight/DST boundaries, duplicates and cache pricing.")
 if CommandLine.arguments.contains("--live-history") {
-    for (name, provider) in [("Codex", HistoryProvider.codex), ("Claude", HistoryProvider.claude)] {
+    for (name, provider) in [("Codex", HistoryProvider.codex), ("Claude", HistoryProvider.claude), ("Gemini", .gemini), ("Copilot", .copilot)] {
         let result = TokenHistory.read(provider)
         print("\(name): tokens=\(Int(result.tokens)) USD=\(result.usd) unpriced=\(Int(result.unpricedTokens)) incomplete=\(result.incomplete)")
     }

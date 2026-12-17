@@ -2,8 +2,9 @@
 // Copyright (C) 2026 Mermalat
 
 import Foundation
+import SQLite3
 
-enum HistoryProvider { case codex, claude }
+enum HistoryProvider { case codex, claude, gemini, copilot }
 
 struct TokenAmounts: Equatable {
     var input = 0.0
@@ -80,10 +81,13 @@ struct TokenPrice {
          + amount.write5m * write5m + amount.write1h * write1h) / 1_000_000
     }
 
-    // Standard API-equivalent rates per million tokens, checked 2026-10-12.
+    // Standard API-equivalent rates per million tokens, updated 2026-12-17.
     // Sources and exclusions are documented in docs/TOKEN_USAGE.md.
     static func forModel(_ model: String) -> TokenPrice? {
         let rates: [(String, Double, Double, Double)] = [
+            ("gpt-6.3-astra", 8, 0.4, 40), ("gpt-6.2-astra", 8, 0.4, 40),
+            ("gpt-6.2-sol", 2, 0.1, 10), ("gpt-6.1-terra", 1, 0.05, 5),
+            ("gemini-4-neon", 3, 0.15, 15),
             ("gpt-6.1-sol", 2, 0.1, 10), ("gpt-6-astra", 10, 1, 50),
             ("gpt-6-luna", 0.1, 0.01, 0.5), ("gpt-5.6-sol", 4, 0.4, 20),
             ("claude-opus-5-5", 4, 0.2, 20), ("claude-sonnet-5-5", 2, 0.1, 10),
@@ -93,6 +97,7 @@ struct TokenPrice {
             ("claude-sonnet-4-6", 3, 0.3, 15), ("claude-sonnet-4-5", 3, 0.3, 15),
             ("claude-haiku-4-5", 1, 0.1, 5)
         ]
+        let model = ["gemini-4-neon-high", "gemini-4-neon-low"].contains(model) ? "gemini-4-neon" : model
         guard let rate = rates.first(where: { model == $0.0 || model.hasPrefix($0.0 + "-20") }) else { return nil }
         return TokenPrice(input: rate.1, cached: rate.2, output: rate.3)
     }
@@ -102,10 +107,19 @@ enum TokenHistory {
     static func read(_ provider: HistoryProvider, now: Date = Date(), roots: [URL]? = nil, calendar: Calendar = .current) -> TokenHistorySummary {
         let environment = ProcessInfo.processInfo.environment
         let home = NSHomeDirectory()
-        let roots = roots ?? (provider == .codex
-            ? [URL(fileURLWithPath: (environment["CODEX_HOME"] ?? home + "/.codex") + "/sessions"),
-               URL(fileURLWithPath: (environment["CODEX_HOME"] ?? home + "/.codex") + "/archived_sessions")]
-            : [URL(fileURLWithPath: (environment["CLAUDE_CONFIG_DIR"] ?? home + "/.claude") + "/projects")])
+        let roots = roots ?? {
+            switch provider {
+            case .codex:
+                let base = environment["CODEX_HOME"] ?? home + "/.codex"
+                return ["sessions", "archived_sessions"].map { URL(fileURLWithPath: base + "/" + $0) }
+            case .claude:
+                return [URL(fileURLWithPath: (environment["CLAUDE_CONFIG_DIR"] ?? home + "/.claude") + "/projects")]
+            case .gemini:
+                return [URL(fileURLWithPath: home + "/.gemini/antigravity-cli/brain")]
+            case .copilot:
+                return [URL(fileURLWithPath: (environment["COPILOT_HOME"] ?? home + "/.copilot") + "/session-store.db")]
+            }
+        }()
         let today = calendar.startOfDay(for: now)
         let cutoff = calendar.date(byAdding: .day, value: -6, to: today)!
         var summary = TokenHistorySummary()
@@ -114,42 +128,86 @@ enum TokenHistory {
         }
         summary.available = roots.contains { FileManager.default.fileExists(atPath: $0.path) }
         var records: [String: (String, TokenAmounts, Date)] = [:]
+        let markers: [Data]
+        switch provider {
+        case .codex: markers = ["token_count", "session_meta", "turn_context"].map { Data($0.utf8) }
+        case .claude: markers = [Data("\"usage\"".utf8)]
+        case .gemini: markers = [Data("PLANNER_RESPONSE".utf8)]
+        case .copilot: markers = []
+        }
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         let secondsFormatter = ISO8601DateFormatter()
         for root in roots where FileManager.default.fileExists(atPath: root.path) {
+            if provider == .copilot {
+                readCopilot(root, cutoff: cutoff, now: now, calendar: calendar, summary: &summary)
+                continue
+            }
             guard let files = FileManager.default.enumerator(at: root, includingPropertiesForKeys:
                 [.isRegularFileKey, .isSymbolicLinkKey, .contentModificationDateKey],
-                options: [.skipsHiddenFiles], errorHandler: { _, _ in summary.incomplete = true; return true }) else {
+                options: provider == .gemini ? [] : [.skipsHiddenFiles], errorHandler: { _, _ in summary.incomplete = true; return true }) else {
                 summary.incomplete = true; continue
             }
             for case let file as URL in files where file.pathExtension == "jsonl" {
+                // agy also writes full transcripts and chunked replicas of these same steps.
+                if provider == .gemini && !file.path.hasSuffix("/.system_generated/logs/transcript.jsonl") { continue }
                 guard let values = try? file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .contentModificationDateKey]),
                       values.isRegularFile == true, values.isSymbolicLink != true else { continue }
                 if let modified = values.contentModificationDate, modified < cutoff { continue }
                 var model = ""
                 var previous = TokenAmounts()
                 var skipSession = false
+                var forked = false
                 do {
-                    try lines(file) { line in
-                        guard line.contains("token_count") || line.contains("session_meta") || line.contains("turn_context") || (provider == .claude && line.contains("\"usage\"")) else { return }
-                        guard let data = line.data(using: .utf8), let raw = try? UsageParser.object(data) else {
+                    let skipped = try lines(file) { data in
+                        guard markers.contains(where: { data.range(of: $0) != nil }) else { return }
+                        guard let raw = try? UsageParser.object(data) else {
                             summary.incomplete = true; return
+                        }
+                        if provider == .gemini {
+                            guard raw["type"] as? String == "PLANNER_RESPONSE",
+                                  let model = raw["model"] as? String, model.hasPrefix("gemini-"),
+                                  let step = raw["step_index"] as? Int,
+                                  let timestamp = raw["created_at"] as? String,
+                                  let date = formatter.date(from: timestamp) ?? secondsFormatter.date(from: timestamp),
+                                  date >= cutoff, date <= now else { return }
+                            // agy reports uncached input separately from cache reads.
+                            let amount = TokenAmounts(input: TokenAmounts.number(raw, "input_tokens"),
+                                                      cached: TokenAmounts.number(raw, "cache_read_tokens"),
+                                                      output: TokenAmounts.number(raw, "output_tokens"))
+                            guard amount.total > 0 else { return }
+                            let key = file.path + "|" + String(step)
+                            records[key] = (model, records[key]?.1.merging(amount) ?? amount, date)
+                            return
                         }
                         if provider == .codex {
                             let payload = raw["payload"] as? [String: Any] ?? [:]
-                            if raw["type"] as? String == "session_meta",
-                               let source = payload["source"] as? [String: Any],
-                               let subagent = source["subagent"] as? [String: Any], subagent["other"] as? String == "guardian" { skipSession = true }
+                            if raw["type"] as? String == "session_meta" {
+                                forked = payload["forked_from_id"] as? String != nil
+                                let source = payload["source"] as? [String: Any]
+                                let subagent = source?["subagent"] as? [String: Any]
+                                if subagent?["other"] as? String == "guardian" { skipSession = true }
+                            }
                             if raw["type"] as? String == "turn_context" { model = payload["model"] as? String ?? "" }
                             guard !skipSession, model != "codex-auto-review", payload["type"] as? String == "token_count",
                                   let info = payload["info"] as? [String: Any],
                                   let total = info["total_token_usage"] as? [String: Any] else { return }
                             let current = TokenAmounts.codex(total)
-                            let amount = current.total < previous.total
-                                ? TokenAmounts.codex(info["last_token_usage"] as? [String: Any] ?? total)
-                                : current.delta(from: previous)
-                            previous = current // Also establish the baseline for events outside the weekly window.
+                            // A branch can start with its parent's cumulative counter already included.
+                            let amount: TokenAmounts
+                            if forked && previous.total == 0 && current.total > 0 {
+                                guard let last = info["last_token_usage"] as? [String: Any] else {
+                                    previous = current
+                                    summary.incomplete = true
+                                    return
+                                }
+                                amount = TokenAmounts.codex(last)
+                            } else if current.total < previous.total {
+                                amount = TokenAmounts.codex(info["last_token_usage"] as? [String: Any] ?? total)
+                            } else {
+                                amount = current.delta(from: previous)
+                            }
+                            previous = current // Establish the baseline even outside the weekly window.
                             guard let timestamp = raw["timestamp"] as? String,
                                   let date = formatter.date(from: timestamp) ?? secondsFormatter.date(from: timestamp),
                                   date >= cutoff, date <= now, amount.total > 0 else { return }
@@ -172,10 +230,12 @@ enum TokenHistory {
                             records[key] = (model, records[key]?.1.merging(amount) ?? amount, firstDate)
                         }
                     }
+                    if skipped { summary.incomplete = true }
                 } catch { summary.incomplete = true }
             }
         }
         for (model, amount, date) in records.values {
+            guard amount.total > 0 else { continue }
             let day = calendar.startOfDay(for: date)
             guard let index = summary.days.firstIndex(where: { $0.date == day }) else { continue }
             summary.days[index].tokens += amount.total
@@ -190,23 +250,76 @@ enum TokenHistory {
         return summary
     }
 
+    // Read only per-call counters. The CLI includes cached and reasoning tokens in input/output.
+    private static func readCopilot(_ file: URL, cutoff: Date, now: Date, calendar: Calendar,
+                                    summary: inout TokenHistorySummary) {
+        var db: OpaquePointer?
+        defer { sqlite3_close(db) }
+        guard sqlite3_open_v2(file.path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
+            summary.incomplete = true; return
+        }
+        let query = """
+            SELECT (julianday(created_at) - 2440587.5) * 86400, input_tokens, output_tokens, total_nano_aiu
+            FROM assistant_usage_events WHERE julianday(created_at) >= julianday(?, 'unixepoch')
+            """
+        var stmt: OpaquePointer?
+        defer { sqlite3_finalize(stmt) }
+        guard sqlite3_prepare_v2(db, query, -1, &stmt, nil) == SQLITE_OK else {
+            summary.incomplete = true; return
+        }
+        sqlite3_bind_double(stmt, 1, cutoff.timeIntervalSince1970)
+        while true {
+            let result = sqlite3_step(stmt)
+            if result == SQLITE_DONE { break }
+            guard result == SQLITE_ROW else { summary.incomplete = true; break }
+            let date = Date(timeIntervalSince1970: (sqlite3_column_double(stmt, 0) * 1000).rounded() / 1000)
+            let day = calendar.startOfDay(for: date)
+            guard date >= cutoff, date <= now,
+                  let i = summary.days.firstIndex(where: { $0.date == day }) else { continue }
+            let tokens = sqlite3_column_double(stmt, 1) + sqlite3_column_double(stmt, 2)
+            guard tokens > 0 else { summary.incomplete = true; continue }
+            summary.days[i].tokens += tokens
+            summary.records += 1
+            summary.latestRecordAt = max(summary.latestRecordAt ?? date, date)
+            if sqlite3_column_type(stmt, 3) == SQLITE_NULL { summary.days[i].unpricedTokens += tokens }
+            else { summary.days[i].usd += sqlite3_column_double(stmt, 3) / 100_000_000_000 }
+        }
+    }
+
     // Stream logs without retaining conversation contents or entire files in memory.
-    private static func lines(_ url: URL, consume: (String) -> Void) throws {
+    private static func lines(_ url: URL, consume: (Data) -> Void) throws -> Bool {
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
         var pending = Data()
+        var skipping = false
+        var skipped = false
         while try autoreleasepool(invoking: { () throws -> Bool in
             guard let chunk = try handle.read(upToCount: 65536), !chunk.isEmpty else { return false }
-            pending.append(chunk)
-            while let end = pending.firstIndex(of: 10) {
-                let line = pending.prefix(upTo: end)
-                if let text = String(data: line, encoding: .utf8) { consume(text) }
-                pending.removeSubrange(...end)
+            var start = chunk.startIndex
+            // Search each byte once, including when a very long line spans many chunks.
+            while start < chunk.endIndex {
+                let end = chunk[start...].withUnsafeBytes { $0.firstIndex(of: 10) }.map { start + $0 } ?? chunk.endIndex
+                if !skipping {
+                    if pending.count + end - start > 16_777_216 {
+                        skipped = true
+                        skipping = true
+                        pending = Data()
+                    } else if pending.isEmpty && end < chunk.endIndex {
+                        consume(chunk[start..<end])
+                    } else {
+                        pending.append(chunk[start..<end])
+                        if end < chunk.endIndex {
+                            consume(pending)
+                            pending = Data()
+                        }
+                    }
+                }
+                if end < chunk.endIndex { skipping = false }
+                start = end + 1
             }
-            guard pending.count < 16_777_216 else { throw UsageError.message("Yerel uygulamadan beklenmeyen yanıt geldi.") }
-            // Drain Foundation's temporary JSON objects per chunk, not after the entire history scan.
             return true
         }) {}
-        // A trailing line can be an in-progress write; wait for its newline on the next refresh.
+        // Leave an in-progress trailing line for the next refresh.
+        return skipped
     }
 }

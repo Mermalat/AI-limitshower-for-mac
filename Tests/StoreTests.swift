@@ -11,6 +11,56 @@ struct StoreTests {
         let name = "TopBarStoreTests-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: name)!
         defer { defaults.removePersistentDomain(forName: name) }
+        defaults.set(false, forKey: "geminiVisible")
+        defaults.set(false, forKey: "copilotVisible")
+        let fallbackStore = UsageStore(defaults: defaults)
+        let authError = UsageError.claudeSignInRequired("test")
+        let local = UsageSnapshot(windows: [UsageWindow(id: "five_hour", title: "5 saatlik", used: 9, reset: nil)],
+                                  plan: nil, fetchedAt: Date(), fromClaudeDesktop: true)
+        fallbackStore.applyClaudeFallback(local, serverError: authError)
+        assert(fallbackStore.claude?.remaining == 91 && fallbackStore.claudeError == nil && !fallbackStore.claudeExpanded)
+        fallbackStore.applyClaudeFallback(nil, serverError: authError)
+        assert(fallbackStore.claude?.remaining == 91 && fallbackStore.claudeError != nil && !fallbackStore.claudeExpanded)
+        let old = UsageSnapshot(windows: local.windows, plan: nil, fetchedAt: Date().addingTimeInterval(-100800), fromClaudeDesktop: true)
+        let staleStore = UsageStore(defaults: defaults)
+        staleStore.applyClaudeFallback(old, serverError: authError)
+        assert(staleStore.claude?.staleDesktopReading == true)
+        staleStore.applyClaudeFallback(local, serverError: authError)
+        assert(staleStore.claude?.staleDesktopReading == false && staleStore.claudeError == nil)
+        defaults.set(true, forKey: "geminiVisible")
+        let triple = UsageStore(defaults: defaults)
+        triple.gemini = UsageSnapshot(windows: local.windows, plan: nil, fetchedAt: Date())
+        triple.geminiExpanded = true
+        let tripleView = NSHostingView(rootView: LimitsPanel(store: triple))
+        let tripleHeight = tripleView.fittingSize.height
+        triple.setCodexVisible(false)
+        triple.setClaudeVisible(false)
+        triple.setGeminiVisible(false)
+        assert(triple.visibility == [false, false, true, false])
+        assert(UsageStore(defaults: defaults).visibility == triple.visibility)
+        for lang in AppLanguage.allCases {
+            triple.setLanguage(lang)
+            let only = NSHostingView(rootView: LimitsPanel(store: triple))
+            assert(only.fittingSize.height < tripleHeight && only.fittingSize.width == 370)
+        }
+        defaults.set(true, forKey: "copilotVisible")
+        let pair = UsageStore(defaults: defaults)
+        pair.copilot = UsageSnapshot(windows: [UsageWindow(id: "primary", title: "AI kredileri", used: 25,
+                                                           reset: nil, allowance: "150 / 200")], plan: nil, fetchedAt: Date())
+        pair.copilotExpanded = true
+        pair.setGeminiVisible(false)
+        pair.setCopilotVisible(false)
+        assert(pair.visibility == [false, false, false, true])
+        assert(UsageStore(defaults: defaults).visibility == pair.visibility)
+        for lang in AppLanguage.allCases {
+            pair.setLanguage(lang)
+            assert(NSHostingView(rootView: LimitsPanel(store: pair)).fittingSize.width == 370)
+        }
+        defaults.set(false, forKey: "copilotVisible")
+        defaults.set(true, forKey: "claudeVisible")
+        defaults.set(true, forKey: "codexVisible")
+        defaults.set(false, forKey: "geminiVisible")
+        defaults.set("tr", forKey: "language")
         let store = UsageStore(defaults: defaults)
         assert(store.codexVisible && store.claudeVisible)
         assert(!store.claudeEnabled)

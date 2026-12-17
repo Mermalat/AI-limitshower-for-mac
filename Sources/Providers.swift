@@ -62,6 +62,34 @@ final class PipeProcess {
         return Data()
     }
 
+    // Copilot SDK uses Content-Length framed JSON-RPC instead of newline-delimited JSON.
+    func copilotQuota() throws -> [String: Any] {
+        let request = try JSONSerialization.data(withJSONObject: [
+            "jsonrpc": "2.0", "id": 1, "method": "account.getQuota", "params": [:] as [String: String]
+        ])
+        try input.fileHandleForWriting.write(contentsOf: Data("Content-Length: \(request.count)\r\n\r\n".utf8) + request)
+        let separator = Data("\r\n\r\n".utf8)
+        let failure = UsageError.message("Copilot kotası okunamadı. copilot login ile oturumunu kontrol et.")
+        while true {
+            if let boundary = buffer.range(of: separator) {
+                let header = String(decoding: buffer[..<boundary.lowerBound], as: UTF8.self)
+                guard let line = header.split(whereSeparator: \.isNewline).first(where: { $0.lowercased().hasPrefix("content-length:") }),
+                      let size = Int(line.dropFirst(15).trimmingCharacters(in: .whitespaces)), (1...1_048_576).contains(size) else { throw failure }
+                let body = buffer[boundary.upperBound...]
+                if body.count >= size {
+                    let reply = try UsageParser.object(body.prefix(size))
+                    buffer = Data(body.dropFirst(size))
+                    guard reply["id"] as? Int == 1 else { continue }
+                    guard let result = reply["result"] as? [String: Any] else { throw failure }
+                    return result
+                }
+            }
+            let chunk = try readChunk()
+            guard !chunk.isEmpty, buffer.count < 1_048_576 else { throw failure }
+            buffer.append(chunk)
+        }
+    }
+
     func response(id: Int) throws -> [String: Any] {
         while true {
             while let newline = buffer.firstIndex(of: 10) {
@@ -81,7 +109,7 @@ final class PipeProcess {
         }
     }
 
-    func waitForSuccessfulExit() throws {
+    func waitForSuccessfulExit(failure: String) throws {
         while process.isRunning {
             guard deadline.timeIntervalSinceNow > 0 else {
                 throw UsageError.message("Bağlantı zaman aşımına uğradı. Tekrar dene.")
@@ -89,7 +117,7 @@ final class PipeProcess {
             usleep(10_000)
         }
         guard process.terminationStatus == 0 else {
-            throw UsageError.message("Claude girişi tamamlanamadı. Tekrar dene.")
+            throw UsageError.message(failure)
         }
     }
 
@@ -123,6 +151,30 @@ enum Providers {
         return try UsageParser.codex(rpc.response(id: 2))
     }
 
+    static func copilotPath() -> String? {
+        ["/opt/homebrew/bin/copilot", "/usr/local/bin/copilot", NSHomeDirectory() + "/.local/bin/copilot"]
+            .first { FileManager.default.isExecutableFile(atPath: $0) }
+    }
+
+    static func copilot() throws -> UsageSnapshot {
+        guard let path = copilotPath() else { throw UsageError.message("GitHub Copilot CLI bulunamadı.") }
+        let rpc = try PipeProcess(path: path, arguments: ["--headless", "--stdio", "--no-auto-update", "--disable-builtin-mcps"])
+        return try UsageParser.copilot(rpc.copilotQuota())
+    }
+
+    static func agyPath() -> String? {
+        ["/opt/homebrew/bin/agy", "/usr/local/bin/agy", NSHomeDirectory() + "/.local/bin/agy"]
+            .first { FileManager.default.isExecutableFile(atPath: $0) }
+    }
+
+    static func gemini() throws -> UsageSnapshot {
+        guard let path = agyPath() else { throw UsageError.message("Antigravity CLI (agy) bulunamadı.") }
+        let cli = try PipeProcess(path: path, arguments: ["-p", "/usage"])
+        let data = try cli.readAll()
+        try cli.waitForSuccessfulExit(failure: "Gemini kotası okunamadı. agy oturumunu kontrol et.")
+        return try UsageParser.gemini(data)
+    }
+
     static func claudePath() -> String? {
         let candidates = ["/opt/homebrew/bin/claude", "/usr/local/bin/claude", NSHomeDirectory() + "/.local/bin/claude"]
         return candidates.first { FileManager.default.isExecutableFile(atPath: $0) }
@@ -133,7 +185,7 @@ enum Providers {
         guard let path else { throw UsageError.message("Claude Code bulunamadı. Önce Claude Code’u kur.") }
         let login = try PipeProcess(path: path, arguments: ["auth", "login", "--claudeai"], timeout: 180)
         _ = try login.readAll()
-        try login.waitForSuccessfulExit()
+        try login.waitForSuccessfulExit(failure: "Claude girişi tamamlanamadı. Tekrar dene.")
     }
 
     private static func claudeCredentials() throws -> (token: String, plan: String?) {
@@ -148,6 +200,28 @@ enum Providers {
             throw UsageError.claudeSignInRequired("Claude Code oturumu okunamadı. Anahtar Zinciri erişimini ve Claude Code’da /login oturumunu kontrol et.")
         }
         return try UsageParser.claudeCredentials(data)
+    }
+
+    static func desktopQuota() -> UsageSnapshot? {
+        let file = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/Claude/plan-usage-history.json")
+        guard let handle = try? FileHandle(forReadingFrom: file) else { return nil }
+        defer { try? handle.close() }
+        let limit = 2 * 1024 * 1024
+        guard let data = try? handle.read(upToCount: limit + 1), data.count <= limit else { return nil }
+        return UsageParser.desktopQuota(data)
+    }
+
+    static func retryDate(_ value: String?, now: Date = Date()) -> Date {
+        guard let value else { return now }
+        if let seconds = Double(value), seconds.isFinite, seconds >= 0 {
+            return now.addingTimeInterval(seconds)
+        }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
+        return formatter.date(from: value) ?? now
     }
 
     // Called only after the user explicitly enables the Claude connection.
@@ -174,8 +248,7 @@ enum Providers {
         case 200: return try UsageParser.claude(data, plan: credentials.plan)
         case 401, 403: throw UsageError.claudeSignInRequired("Claude oturumu kabul edilmedi. Claude Code’da /login ile oturumunu yenile.")
         case 429:
-            let seconds = max(300, Double(http.value(forHTTPHeaderField: "Retry-After") ?? "") ?? 300)
-            throw UsageError.rateLimited(Date().addingTimeInterval(seconds))
+            throw UsageError.rateLimited(retryDate(http.value(forHTTPHeaderField: "Retry-After")))
         default: throw UsageError.formatted("Claude geçici olarak kullanılamıyor (HTTP %@).", String(http.statusCode))
         }
     }

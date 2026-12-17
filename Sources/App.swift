@@ -7,11 +7,28 @@ import Darwin
 
 @MainActor
 final class UsageStore: ObservableObject {
+    let mascots = Dictionary(uniqueKeysWithValues: Agent.allCases.map { ($0, Mascot($0)) })
     @Published var codexTokens: TokenHistorySummary?
     @Published var claudeTokens: TokenHistorySummary?
+    @Published var geminiTokens: TokenHistorySummary?
+    @Published var copilotTokens: TokenHistorySummary?
     @Published var historyLoading = false
     @Published var codex: UsageSnapshot?
     @Published var claude: UsageSnapshot?
+    @Published var gemini: UsageSnapshot?
+    @Published var geminiError: Error?
+    @Published var geminiLoading = false
+    @Published private(set) var geminiVisible: Bool
+    @Published var geminiExpanded = false
+    private var geminiRevision = 0
+    @Published var copilot: UsageSnapshot?
+    @Published var copilotError: Error?
+    @Published var copilotLoading = false
+    @Published private(set) var copilotVisible: Bool
+    @Published var copilotExpanded = false
+    private var copilotRevision = 0
+    var visibility: [Bool] { [codexVisible, claudeVisible, geminiVisible, copilotVisible] }
+    var canHideProvider: Bool { visibility.filter { $0 }.count > 1 }
     @Published var codexError: Error?
     @Published var claudeError: Error?
     @Published var codexLoading = false
@@ -37,14 +54,72 @@ final class UsageStore: ObservableObject {
         claudeVisible = defaults.object(forKey: "claudeVisible") as? Bool ?? true
         let minutes = defaults.integer(forKey: "refreshMinutes")
         refreshMinutes = (1...10).contains(minutes) ? minutes : 5
-        if !codexVisible && !claudeVisible {
+        geminiVisible = defaults.object(forKey: "geminiVisible") as? Bool ?? (Providers.agyPath() != nil)
+        copilotVisible = defaults.object(forKey: "copilotVisible") as? Bool ?? (Providers.copilotPath() != nil)
+        if !visibility.contains(true) {
             codexVisible = true
             defaults.set(true, forKey: "codexVisible")
         }
     }
 
+    func setGeminiVisible(_ visible: Bool) {
+        guard visible != geminiVisible, visible || canHideProvider else { return }
+        geminiVisible = visible
+        geminiRevision += 1
+        defaults.set(visible, forKey: "geminiVisible")
+        if visible { refreshGemini(); refreshHistory() } else { gemini = nil; geminiError = nil; geminiTokens = nil }
+        onChange?()
+    }
+
+    private func refreshGemini() {
+        guard geminiVisible && !geminiLoading else { return }
+        geminiLoading = true
+        let revision = geminiRevision
+        Task {
+            let result = await Task.detached(priority: .utility) { try Providers.gemini() }.result
+            geminiLoading = false
+            if geminiVisible && revision == geminiRevision {
+                switch result {
+                case .success(let snapshot): gemini = snapshot; geminiError = nil
+                case .failure(let error): geminiError = error
+                }
+            } else if geminiVisible {
+                refreshGemini()
+            }
+            onChange?()
+        }
+    }
+
+    func setCopilotVisible(_ visible: Bool) {
+        guard visible != copilotVisible, visible || canHideProvider else { return }
+        copilotVisible = visible
+        copilotRevision += 1
+        defaults.set(visible, forKey: "copilotVisible")
+        if visible { refreshCopilot(); refreshHistory() } else { copilot = nil; copilotError = nil; copilotTokens = nil }
+        onChange?()
+    }
+
+    private func refreshCopilot() {
+        guard copilotVisible && !copilotLoading else { return }
+        copilotLoading = true
+        let revision = copilotRevision
+        Task {
+            let result = await Task.detached(priority: .utility) { try Providers.copilot() }.result
+            copilotLoading = false
+            if copilotVisible && revision == copilotRevision {
+                switch result {
+                case .success(let snapshot): copilot = snapshot; copilotError = nil
+                case .failure(let error): copilotError = error
+                }
+            } else if copilotVisible {
+                refreshCopilot()
+            }
+            onChange?()
+        }
+    }
+
     func setCodexVisible(_ visible: Bool) {
-        guard visible != codexVisible, visible || claudeVisible else { return }
+        guard visible != codexVisible, visible || canHideProvider else { return }
         codexVisible = visible
         codexRevision += 1
         defaults.set(visible, forKey: "codexVisible")
@@ -53,7 +128,7 @@ final class UsageStore: ObservableObject {
     }
 
     func setClaudeVisible(_ visible: Bool) {
-        guard visible != claudeVisible, visible || codexVisible else { return }
+        guard visible != claudeVisible, visible || canHideProvider else { return }
         claudeVisible = visible
         claudeRevision += 1
         defaults.set(visible, forKey: "claudeVisible")
@@ -82,7 +157,7 @@ final class UsageStore: ObservableObject {
         guard visible != tokensVisible else { return }
         tokensVisible = visible
         defaults.set(visible, forKey: "tokensVisible")
-        if visible { refresh() }
+        if visible { refreshHistory() }
         onChange?()
     }
 
@@ -112,29 +187,41 @@ final class UsageStore: ObservableObject {
         }
     }
 
+    private var historyPending = false
+
+    private func refreshHistory() {
+        guard tokensVisible else { return }
+        guard !historyLoading else { historyPending = true; return }
+        historyLoading = true
+        let providers: [(HistoryProvider, Bool)] = [
+            (.copilot, copilotVisible), (.gemini, geminiVisible), (.claude, claudeVisible), (.codex, codexVisible)
+        ]
+        let now = Date()
+        Task {
+            for (provider, visible) in providers where visible && tokensVisible && !historyPending {
+                let result = await Task.detached(priority: .utility) { TokenHistory.read(provider, now: now) }.value
+                guard tokensVisible && !historyPending else { break }
+                switch provider {
+                case .codex: if codexVisible { codexTokens = result }
+                case .claude: if claudeVisible { claudeTokens = result }
+                case .gemini: if geminiVisible { geminiTokens = result }
+                case .copilot: if copilotVisible { copilotTokens = result }
+                }
+                onChange?()
+            }
+            historyLoading = false
+            if historyPending { historyPending = false; refreshHistory() }
+        }
+    }
+
     func refresh(manual: Bool = false) {
         if manual {
             guard Date().timeIntervalSince(lastManualRefresh) >= 30 else { return }
             lastManualRefresh = Date()
         }
-        if tokensVisible && !historyLoading {
-            historyLoading = true
-            let codexRevision = self.codexRevision
-            let claudeRevision = self.claudeRevision
-            let readCodex = codexVisible
-            let readClaude = claudeVisible
-            Task {
-                let summaries = await Task.detached(priority: .utility) {
-                    (readCodex ? TokenHistory.read(.codex) : nil, readClaude ? TokenHistory.read(.claude) : nil)
-                }.value
-                if tokensVisible && codexVisible && codexRevision == self.codexRevision { codexTokens = summaries.0 }
-                if tokensVisible && claudeVisible && claudeRevision == self.claudeRevision { claudeTokens = summaries.1 }
-                historyLoading = false
-                onChange?()
-                if (codexVisible && codexRevision != self.codexRevision)
-                    || (claudeVisible && claudeRevision != self.claudeRevision) { refresh() }
-            }
-        }
+        refreshGemini()
+        refreshCopilot()
+        refreshHistory()
         if codexVisible && !codexLoading {
             codexLoading = true
             let revision = codexRevision
@@ -149,25 +236,62 @@ final class UsageStore: ObservableObject {
                 onChange?()
             }
         }
-        if claudeVisible && claudeEnabled && !claudeSigningIn && !claudeLoading && Date() >= claudeRetryAt {
+        refreshClaude()
+        onChange?()
+    }
+
+    private func refreshClaude() {
+        if claudeVisible && claudeEnabled && !claudeSigningIn && !claudeLoading {
             claudeLoading = true
             let revision = claudeRevision
+            let canPollServer = Date() >= claudeRetryAt
             Task {
-                do {
-                    let snapshot = try await Task.detached(priority: .utility) { try await Providers.claude() }.value
-                    if claudeVisible && revision == claudeRevision { claude = snapshot; claudeError = nil }
-                } catch {
+                var serverError: Error?
+                if canPollServer {
+                    do {
+                        let snapshot = try await Task.detached(priority: .utility) { try await Providers.claude() }.value
+                        if claudeVisible && revision == claudeRevision { claude = snapshot; claudeError = nil }
+                    } catch {
+                        serverError = error
+                        if claudeVisible && revision == claudeRevision, case UsageError.rateLimited(let date) = error {
+                            claudeRetryAt = date
+                        }
+                    }
+                } else {
+                    serverError = UsageError.rateLimited(claudeRetryAt)
+                }
+                if let serverError {
+                    let local = await Task.detached(priority: .utility) { Providers.desktopQuota() }.value
                     if claudeVisible && revision == claudeRevision {
-                        claudeError = error
-                        if case UsageError.claudeSignInRequired = error { claudeExpanded = true }
-                        if case UsageError.rateLimited(let date) = error { claudeRetryAt = date }
+                        applyClaudeFallback(local, serverError: serverError)
                     }
                 }
                 claudeLoading = false
+                if claudeVisible && revision != claudeRevision { refreshClaude() }
                 onChange?()
             }
         }
-        onChange?()
+    }
+
+    func openClaudeDesktop() {
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.anthropic.claudefordesktop") else { return }
+        NSWorkspace.shared.open(url)
+        Task {
+            try? await Task.sleep(nanoseconds: 4_000_000_000)
+            refreshClaude()
+        }
+    }
+
+    func applyClaudeFallback(_ local: UsageSnapshot?, serverError: Error) {
+        if let local, local.fetchedAt >= (claude?.fetchedAt ?? .distantPast) {
+            claude = local
+            claudeError = nil
+        } else if claude?.fromClaudeDesktop == true {
+            claudeError = UsageError.message("Eski veri")
+        } else {
+            claudeError = serverError
+            if claude == nil, case .claudeSignInRequired = serverError as? UsageError { claudeExpanded = true }
+        }
     }
 
     func signInClaude() {
@@ -200,42 +324,20 @@ final class UsageStore: ObservableObject {
 private let codexAccent = Color(red: 0.18, green: 0.66, blue: 0.49)
 private let claudeAccent = Color(red: 0.80, green: 0.47, blue: 0.34)
 
-private enum ProviderImages {
-    static let codexLight = load("CodexLight")
-    static let codexDark = load("CodexDark")
-    static let claude = load("Claude")
-
-    private static func load(_ name: String) -> NSImage {
-        guard let url = Bundle.main.url(forResource: name, withExtension: "png"),
-              let image = NSImage(contentsOf: url) else {
-            preconditionFailure("Paketlenmiş \(name) simgesi bulunamadı")
-        }
-        return image
-    }
-}
-
-private struct ProviderIcon: View {
-    let name: String
-    @Environment(\.colorScheme) private var colorScheme
-
-    var body: some View {
-        Image(nsImage: name == "Codex" ? (colorScheme == .dark ? ProviderImages.codexDark : ProviderImages.codexLight) : ProviderImages.claude)
-            .resizable().interpolation(.high).scaledToFit()
-            .frame(width: 26, height: 26)
-            .accessibilityHidden(true)
-    }
-}
-
 struct LimitsPanel: View {
     @ObservedObject var store: UsageStore
     private var language: AppLanguage { store.language }
+    private var providerNames: String {
+        let names = zip(["Codex", "Claude", "Gemini", "Copilot"], store.visibility).compactMap { $1 ? $0 : nil }
+        return names.formatted(.list(type: .and).locale(language.locale))
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 5) {
                     Text(L10n.text("Kullanım durumu", language)).font(.system(size: 21, weight: .semibold))
-                    Text(L10n.text("%@ · kalan kota", language, store.codexVisible ? (store.claudeVisible ? L10n.text("Codex ve Claude", language) : "Codex") : "Claude")).font(.system(size: 12)).foregroundStyle(.secondary)
+                    Text(L10n.text("%@ · kalan kota", language, providerNames)).font(.system(size: 12)).foregroundStyle(.secondary)
                 }
                 Spacer()
                 Image(systemName: "gauge.with.dots.needle.50percent")
@@ -244,21 +346,20 @@ struct LimitsPanel: View {
             }
 
             if store.codexVisible {
-                ProviderCard(name: "Codex", expanded: store.codexExpanded, onToggle: { store.setCodexExpanded(!store.codexExpanded) }, language: language, accent: codexAccent, snapshot: store.codex,
+                ProviderCard(mascot: store.mascots[.codex]!, expanded: store.codexExpanded, onToggle: { store.setCodexExpanded(!store.codexExpanded) }, language: language, accent: codexAccent, snapshot: store.codex,
                              error: store.codexError, loading: store.codexLoading, tokens: store.codexTokens, tokensVisible: store.tokensVisible,
                              usageURL: "https://chatgpt.com/codex/settings/usage")
             }
 
             if store.claudeVisible {
                 if store.claudeEnabled {
-                    ProviderCard(name: "Claude", expanded: store.claudeExpanded, onToggle: { store.setClaudeExpanded(!store.claudeExpanded) }, language: language, accent: claudeAccent, snapshot: store.claude,
+                    ProviderCard(mascot: store.mascots[.claude]!, expanded: store.claudeExpanded, onToggle: { store.setClaudeExpanded(!store.claudeExpanded) }, language: language, accent: claudeAccent, snapshot: store.claude,
                                  error: store.claudeError, loading: store.claudeLoading, tokens: store.claudeTokens, tokensVisible: store.tokensVisible,
-                                 usageURL: "https://claude.ai/settings/usage", signingIn: store.claudeSigningIn, onSignIn: { store.signInClaude() })
+                                 usageURL: "https://claude.ai/settings/usage", signingIn: store.claudeSigningIn, onSignIn: { store.signInClaude() }, onOpenDesktop: { store.openClaudeDesktop() })
                 } else {
                     VStack(alignment: .leading, spacing: 12) {
                         HStack(spacing: 9) {
-                            ProviderIcon(name: "Claude")
-                            Text("Claude").font(.system(size: 15, weight: .semibold))
+                            MascotLabel(mascot: store.mascots[.claude]!, language: language)
                             Spacer()
                             Text(L10n.text("Bağlı değil", language)).font(.system(size: 11)).foregroundStyle(.secondary)
                             ProviderArrow(name: "Claude", expanded: store.claudeExpanded, language: language) {
@@ -278,6 +379,24 @@ struct LimitsPanel: View {
                         }
                     }.clipped().padding(16).background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 14))
                 }
+            }
+
+            if store.geminiVisible {
+                ProviderCard(mascot: store.mascots[.gemini]!, expanded: store.geminiExpanded, onToggle: {
+                    store.geminiExpanded.toggle()
+                    store.onChange?()
+                }, language: language, accent: .blue, snapshot: store.gemini,
+                error: store.geminiError, loading: store.geminiLoading, tokens: store.geminiTokens, tokensVisible: store.tokensVisible,
+                usageURL: nil)
+            }
+
+            if store.copilotVisible {
+                ProviderCard(mascot: store.mascots[.copilot]!, expanded: store.copilotExpanded, onToggle: {
+                    store.copilotExpanded.toggle()
+                    store.onChange?()
+                }, language: language, accent: .purple, snapshot: store.copilot,
+                error: store.copilotError, loading: store.copilotLoading, tokens: store.copilotTokens, tokensVisible: store.tokensVisible,
+                usageURL: "https://github.com/settings/copilot")
             }
 
             HStack(spacing: 6) {
@@ -300,16 +419,23 @@ struct LimitsPanel: View {
                     Image(systemName: "arrow.clockwise")
                 }
                 .buttonStyle(.borderless)
-                .disabled((store.codexVisible && store.codexLoading) || (store.claudeVisible && store.claudeLoading))
+                .disabled((store.codexVisible && store.codexLoading) || (store.claudeVisible && store.claudeLoading) || (store.geminiVisible && store.geminiLoading)
+                          || (store.copilotVisible && store.copilotLoading))
                 .help(L10n.text("Şimdi yenile (en sık 30 saniyede bir)", language))
                 .accessibilityLabel(L10n.text("Limitleri şimdi yenile", language))
                 Menu {
                     Button(L10n.text(store.codexVisible ? "Codex’i kapat" : "Codex’i aç", language)) {
                         store.setCodexVisible(!store.codexVisible)
-                    }.disabled(store.codexVisible && !store.claudeVisible)
+                    }.disabled(store.codexVisible && !store.canHideProvider)
                     Button(L10n.text(store.claudeVisible ? "Claude’u kapat" : "Claude’u aç", language)) {
                         store.setClaudeVisible(!store.claudeVisible)
-                    }.disabled(store.claudeVisible && !store.codexVisible)
+                    }.disabled(store.claudeVisible && !store.canHideProvider)
+                    Button(L10n.text(store.geminiVisible ? "Gemini’ı kapat" : "Gemini’ı aç", language)) {
+                        store.setGeminiVisible(!store.geminiVisible)
+                    }.disabled(store.geminiVisible && !store.canHideProvider)
+                    Button(L10n.text(store.copilotVisible ? "Copilot’u kapat" : "Copilot’u aç", language)) {
+                        store.setCopilotVisible(!store.copilotVisible)
+                    }.disabled(store.copilotVisible && !store.canHideProvider)
                     Text(L10n.text("En az bir sağlayıcı açık kalmalı", language))
                     Divider()
                     Button(L10n.text(store.tokensVisible ? "Token bölümünü kapat" : "Token bölümünü aç", language)) {
@@ -390,7 +516,8 @@ private struct ProviderArrow: View {
 }
 
 private struct ProviderCard: View {
-    let name: String
+    let mascot: Mascot
+    private var name: String { mascot.agent.rawValue }
     let expanded: Bool
     let onToggle: () -> Void
     let language: AppLanguage
@@ -400,9 +527,10 @@ private struct ProviderCard: View {
     let loading: Bool
     let tokens: TokenHistorySummary?
     let tokensVisible: Bool
-    let usageURL: String
+    let usageURL: String?
     var signingIn = false
     var onSignIn: (() -> Void)? = nil
+    var onOpenDesktop: (() -> Void)? = nil
 
     private var needsClaudeSignIn: Bool {
         if case .claudeSignInRequired = error as? UsageError { return true }
@@ -412,15 +540,18 @@ private struct ProviderCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 9) {
-                ProviderIcon(name: name)
-                Text(name).font(.system(size: 15, weight: .semibold))
+                MascotLabel(mascot: mascot, language: language)
                 if let plan = snapshot?.plan {
                     Text(plan.capitalized).font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary)
                         .padding(.horizontal, 6).padding(.vertical, 3).background(.quaternary, in: Capsule())
                 }
                 Spacer()
                 if loading { ProgressView().controlSize(.small) }
-                else if error != nil {
+                else if snapshot?.staleDesktopReading == true {
+                    Text(L10n.text("Eski veri", language)).font(.system(size: 10, weight: .medium)).foregroundStyle(.orange)
+                } else if snapshot?.fromClaudeDesktop == true && error == nil {
+                    Text("Claude Desktop").font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary)
+                } else if error != nil {
                     Text(L10n.text(snapshot == nil ? "Bağlantı yok" : "Eski veri", language))
                         .font(.system(size: 10, weight: .medium)).foregroundStyle(.orange)
                 } else {
@@ -445,6 +576,10 @@ private struct ProviderCard: View {
                         Label(L10n.error(error, language), systemImage: "exclamationmark.circle")
                             .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
+                    if let onOpenDesktop, snapshot?.staleDesktopReading == true || needsClaudeSignIn,
+                       NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.anthropic.claudefordesktop") != nil {
+                        Button(L10n.text("Claude Desktop’ı aç ve yenile", language), action: onOpenDesktop)
+                    }
                     if let onSignIn, signingIn || needsClaudeSignIn {
                         Button(L10n.text(signingIn ? "Tarayıcıda Claude girişini tamamla…" : "Claude’a yeniden giriş yap", language), action: onSignIn)
                             .disabled(signingIn)
@@ -452,23 +587,32 @@ private struct ProviderCard: View {
                     }
                     if tokensVisible {
                         Divider()
-                        TokenUsageView(summary: tokens, language: language, provider: name == "Claude" ? "Claude Code" : "Codex").accentColor(accent)
+                        TokenUsageView(summary: tokens, language: language, provider: name == "Claude" ? "Claude Code" : name == "Copilot" ? "Copilot CLI" : name).accentColor(accent)
                     }
                     HStack {
                         if let snapshot {
-                            Text(L10n.text("Güncellendi: %@", language, snapshot.fetchedAt.formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(language.locale))))
+                            Text(L10n.text("Güncellendi: %@", language, snapshot.fetchedAt.formatted(Date.FormatStyle(date: snapshot.fromClaudeDesktop ? .abbreviated : .omitted, time: .shortened).locale(language.locale))))
                                 .font(.system(size: 10)).foregroundStyle(.tertiary)
                         }
                         Spacer()
-                        Link(destination: URL(string: usageURL)!) {
-                            Image(systemName: "arrow.up.right.square").font(.system(size: 11))
-                        }.foregroundStyle(.secondary).help(L10n.text("%@ kullanım sayfasını aç", language, name))
-                            .accessibilityLabel(L10n.text("%@ kullanım sayfasını aç", language, name))
+                        if let usageURL, let url = URL(string: usageURL) {
+                            Link(destination: url) {
+                                Image(systemName: "arrow.up.right.square").font(.system(size: 11))
+                            }.foregroundStyle(.secondary).help(L10n.text("%@ kullanım sayfasını aç", language, name))
+                                .accessibilityLabel(L10n.text("%@ kullanım sayfasını aç", language, name))
+                        } else { Text("Antigravity · agy").font(.system(size: 10)).foregroundStyle(.secondary) }
                     }
                 }
             }
         }.clipped().padding(16).background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 14))
     }
+}
+
+private func tokenCost(_ usd: Double, hasPrice: Bool, partial: Bool, language: AppLanguage) -> String {
+    guard hasPrice else { return "—" }
+    let digits = usd > 0 && usd < 0.01 ? 4 : 2
+    return (partial ? "≥ " : "") + usd.formatted(.currency(code: "USD").locale(language.locale)
+        .precision(.fractionLength(digits)))
 }
 
 private struct TokenUsageView: View {
@@ -498,10 +642,10 @@ private struct TokenUsageView: View {
                         Text(summary.tokens.formatted(.number.locale(language.locale).precision(.fractionLength(0))) + " tokens")
                             .monospacedDigit()
                         Spacer()
-                        Text(summary.hasPrice ? summary.usd.formatted(.currency(code: "USD").locale(language.locale)) : "—")
+                        Text(tokenCost(summary.usd, hasPrice: summary.hasPrice, partial: summary.unpricedTokens > 0, language: language))
                             .monospacedDigit().fontWeight(.semibold)
                     }.font(.system(size: 13))
-                    Text(L10n.text("Tahmini API karşılığı · fatura değildir", language))
+                    Text(L10n.text(provider == "Copilot CLI" ? "AI kredilerinin USD karşılığı · fatura değildir" : "Tahmini API karşılığı · fatura değildir", language))
                         .font(.system(size: 10)).foregroundStyle(.secondary)
                     DailyTokenChart(days: summary.days, language: language)
                 }
@@ -517,7 +661,7 @@ private struct TokenUsageView: View {
                 Text(L10n.text(summary == nil ? "Token kullanımı hesaplanıyor…" : "Yerel kullanım kaydı bulunamadı.", language))
                     .font(.system(size: 11)).foregroundStyle(.secondary)
             }
-        }.help(L10n.text("Bugün dahil son 7 gün, bu Mac’in yerel saatine göre. Standart API karşılığı; fatura değildir.", language))
+        }.help(L10n.text(provider == "Copilot CLI" ? "AI kredilerinin USD karşılığı · fatura değildir" : "Bugün dahil son 7 gün, bu Mac’in yerel saatine göre. Standart API karşılığı; fatura değildir.", language))
     }
 }
 
@@ -555,16 +699,14 @@ struct DailyTokenChart: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                     Text(day.tokens.formatted(.number.locale(language.locale).precision(.fractionLength(0))))
                         .frame(maxWidth: .infinity, alignment: .trailing)
-                    Text(cost(day)).frame(width: 75, alignment: .trailing)
+                    Text(cost(day)).lineLimit(1).minimumScaleFactor(0.75).frame(width: 75, alignment: .trailing)
                 }.monospacedDigit()
             }
         }.font(.system(size: 10))
     }
 
     private func cost(_ day: DailyTokenUsage) -> String {
-        guard day.hasPrice else { return "—" }
-        return (day.unpricedTokens > 0 ? "≥ " : "")
-            + day.usd.formatted(.currency(code: "USD").locale(language.locale))
+        tokenCost(day.usd, hasPrice: day.hasPrice, partial: day.unpricedTokens > 0, language: language)
     }
 
     private func detail(_ day: DailyTokenUsage) -> String {
@@ -585,6 +727,9 @@ private struct WindowRow: View {
             HStack(alignment: .firstTextBaseline) {
                 Text(L10n.windowTitle(window.title, language)).font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
                 Spacer()
+                if let allowance = window.allowance {
+                    Text(allowance).font(.system(size: 11)).monospacedDigit().foregroundStyle(.secondary)
+                }
                 Text(window.percentText).font(.system(size: 22, weight: .semibold, design: .rounded))
                     .monospacedDigit().foregroundStyle(color)
                 Text(L10n.text("kaldı", language)).font(.system(size: 10)).foregroundStyle(.secondary)
@@ -612,6 +757,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private weak var anchorButton: NSStatusBarButton?
     private let popover = NSPopover()
     private let store = UsageStore()
+    private var sleepTimer: Timer?
+    private var sleeping: [Mascot] = []
+    private lazy var activityMonitor = ActivityMonitor { [weak self] states in
+        DispatchQueue.main.async {
+            guard let self else { return }
+            for (agent, mascot) in self.store.mascots { mascot.set(states[agent] ?? .idle) }
+            self.updateTitle()
+        }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        sleepTimer?.invalidate()
+        activityMonitor.stop()
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Prevent two menu items when the same app is opened twice.
@@ -619,15 +778,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             NSApp.terminate(nil)
             return
         }
-        for (name, image) in [("Codex", ProviderImages.codexLight), ("Claude", ProviderImages.claude)] {
+        for agent in Agent.allCases {
+            let mascot = store.mascots[agent]!
+            let name = agent.rawValue
             let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
             item.autosaveName = name
             item.isVisible = true
             if let button = item.button {
-                let icon = image.copy() as! NSImage
-                icon.size = NSSize(width: 18, height: 18)
-                icon.isTemplate = name == "Codex"
-                button.image = icon
+                button.image = mascot.image
+                mascot.onFrame = { [weak button] image in button?.image = image }
                 button.imagePosition = .imageLeading
                 button.imageScaling = .scaleProportionallyDown
                 button.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
@@ -651,12 +810,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         return true
     }
 
+    // One low-frequency timer for all visible, resting mascots.
+    private func updateSleep(_ visible: Set<Agent>) {
+        sleeping = visible.compactMap { store.mascots[$0] }.filter { $0.state == .sleeping }
+        guard !sleeping.isEmpty, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+            sleepTimer?.invalidate()
+            sleepTimer = nil
+            return
+        }
+        guard sleepTimer == nil else { return }
+        let timer = Timer(timeInterval: 0.6, repeats: true) { [weak self] timer in
+            MainActor.assumeIsolated {
+                guard let self else { timer.invalidate(); return }
+                self.sleeping.forEach { $0.advanceSleep() }
+            }
+        }
+        timer.tolerance = 0.12
+        sleepTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
     private func updateTitle() {
         func text(_ snapshot: UsageSnapshot?, _ error: Error?) -> String {
             guard let remaining = snapshot?.remaining else { return "—" }
-            return "\(Int(remaining.rounded()))%" + (error == nil ? "" : "!")
+            return "\(Int(remaining.rounded()))%" + (error != nil || snapshot?.staleDesktopReading == true ? "!" : "")
         }
-        let visibility = [store.codexVisible, store.claudeVisible]
+        let visibility = store.visibility
+        let visible = Set(zip(Agent.allCases, visibility).compactMap { $1 ? $0 : nil })
+        activityMonitor.enable(visible)
+        updateSleep(visible)
         if popover.isShown, let anchorButton,
            let index = statusItems.firstIndex(where: { $0.button === anchorButton }), !visibility[index] {
             self.anchorButton = statusItems[visibility.firstIndex(of: true)!].button
@@ -665,14 +847,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             }
         }
         for (index, provider) in [("Codex", store.codex, store.codexError),
-                                   ("Claude", store.claude, store.claudeError)].enumerated() {
+                                   ("Claude", store.claude, store.claudeError),
+                                   ("Gemini", store.gemini, store.geminiError),
+                                   ("Copilot", store.copilot, store.copilotError)].enumerated() {
             let (name, snapshot, error) = provider
             let value = text(snapshot, error)
             statusItems[index].isVisible = visibility[index]
             let button = statusItems[index].button
-            button?.title = " " + value
-            button?.toolTip = L10n.text("%@ · kısa dönem ve haftalık limitlerden en düşük kalan yüzde. ! = eski veri.", store.language, name)
-            button?.setAccessibilityLabel(L10n.text("%@ %@ kaldı", store.language, name, value))
+            let phase = store.mascots[Agent.allCases[index]]!.state
+            button?.title = (phase == .workingAndFinished ? " ✓ " : " ") + value
+            button?.toolTip = name == "Copilot" ? "GitHub Copilot · " + value : L10n.text("%@ · kısa dönem ve haftalık limitlerden en düşük kalan yüzde. ! = eski veri.", store.language, name)
+            let status = phase.label(store.language)
+            button?.toolTip?.append(" · " + status)
+            button?.setAccessibilityLabel(L10n.text("%@ %@ kaldı", store.language, name, value) + " · " + status)
         }
         if popover.isShown {
             (popover.contentViewController as? PanelController)?.resizeToContent()
