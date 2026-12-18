@@ -6,13 +6,13 @@ macOS menü çubuğunda Codex, Claude, Gemini (Antigravity) ve GitHub Copilot CL
 
 A separate Linux GNOME Shell extension is available in [`gnome/`](gnome/README.md), with the same provider logos, dark cards, expandable details, weekly token charts and saved settings. Build/install instructions and current verification limits are documented there. Download the [GNOME 1.0.0-alpha.1 pre-release](https://github.com/Mermalat/AI-limitshower-for-mac/releases/tag/gnome-v1.0.0-alpha.1). This is an installable development port; live GNOME rendering has not yet been verified.
 
-## Latest macOS release · [v1.4.0](https://github.com/Mermalat/AI-limitshower-for-mac/releases/tag/v1.4.0)
+## Latest macOS release · [v1.5.0](https://github.com/Mermalat/AI-limitshower-for-mac/releases/tag/v1.5.0)
 
-Track **Codex, Claude, Gemini (Antigravity) and GitHub Copilot CLI** from the menu bar. Animated mascots show when a task is running, needs input or has finished. Each mascot sleeps after 30 minutes without activity.
+Track **Codex, Claude, Gemini (Antigravity) and GitHub Copilot CLI** from the menu bar. Use **Hide menu bar limits** in the three-dot menu to keep only the mascots and status indicators visible. Codex, Claude and Gemini keep their completion checks until you click the provider or start a new task with it.
 
-Each provider card includes seven days of local token history and estimated USD costs. See the [release notes](docs/RELEASE_1.4.0.md) and [token counting guide](docs/TOKEN_USAGE.md).
+Each provider card includes seven days of local token history and estimated USD costs. See the [release notes](docs/RELEASE_1.5.0.md) and [token counting guide](docs/TOKEN_USAGE.md).
 
-[Download the universal DMG for Apple Silicon and Intel](https://github.com/Mermalat/AI-limitshower-for-mac/releases/download/v1.4.0/TopBarClaudeCodexLimits-1.4.0-universal.dmg) · macOS 13 or later
+[Download the universal DMG for Apple Silicon and Intel](https://github.com/Mermalat/AI-limitshower-for-mac/releases/download/v1.5.0/TopBarClaudeCodexLimits-1.5.0-universal.dmg) · macOS 13 or later
 
 ### Mascots in action
 
@@ -20,11 +20,11 @@ Each provider card includes seven days of local token history and estimated USD 
   <img src="docs/images/mascot-activity.gif" width="370" alt="Codex, Claude, Gemini and Copilot mascots working, asking for input, finishing tasks, resting and sleeping in the macOS panel" />
 </p>
 
-*AIlimitshower v1.4.0 with sample data. The demo shortens the 20-second completion badge and 30-minute sleep delay.* [View the expanded token chart](#token-kullanımı).
+*AIlimitshower v1.4.0 with sample data. This demo shows the earlier completion behavior and shortens the sleep delay.* [View the expanded token chart](#token-kullanımı).
 
 ## DMG ile kurulum
 
-[Releases](https://github.com/Mermalat/AI-limitshower-for-mac/releases) bölümünden `TopBarClaudeCodexLimits-1.4.0-universal.dmg` dosyasını indir, aç ve uygulamayı **Applications / Uygulamalar** klasörüne sürükle. Uygulamayı bu klasörden aç; Dock simgesi bulunmaz, menü çubuğunda seçtiğin sağlayıcılar görünür.
+[Releases](https://github.com/Mermalat/AI-limitshower-for-mac/releases) bölümünden `TopBarClaudeCodexLimits-1.5.0-universal.dmg` dosyasını indir, aç ve uygulamayı **Applications / Uygulamalar** klasörüne sürükle. Uygulamayı bu klasörden aç; Dock simgesi bulunmaz, menü çubuğunda seçtiğin sağlayıcılar görünür.
 
 Bu sürüm yerel olarak imzalanmıştır; Developer ID imzası ve Apple noter onayı içermez. Başka bir Mac’te ilk açılışta Gatekeeper uyarısı çıkabilir. Ayrıntılar ve Apple’ın resmî yönergesi [kurulum rehberinde](docs/INSTALL.md) bulunur. Codex CLI / Claude Code pakete dahil değildir; mevcut oturumların gerekir.
 
@@ -61,13 +61,13 @@ Panelin yüksekliği görünen içeriğe göre ayarlanır: tek sağlayıcıda k�
 
 ## Maskotlar
 
-Menü çubuğunda ve kartlarda Codex, Claude Code, Gemini (agy) ve Copilot CLI için ayrı maskotlar görünür. Kalan kota yüzdeleri yerinde kalır.
+Menü çubuğunda ve kartlarda Codex, Claude Code, Gemini (agy) ve Copilot CLI için ayrı maskotlar görünür. Üç nokta menüsünden **Menü çubuğundaki limitleri gizle** seçeneğiyle tüm maskotların yanındaki yüzdeleri kaldırabilirsin. Durum işaretleri ve paneldeki limitler görünür kalır. Tercihin kaydedilir. Yüzdeleri geri getirmek için aynı menüden **Menü çubuğundaki limitleri göster** seçeneğini kullan.
 
 - **Boşta** maskot son kullanımdan itibaren 30 dakika boyunca normal pozunda sabit durur. Her sağlayıcının süresi ayrıdır.
 - **Uyuyor** durumuna 30 dakika etkinlik olmadığında geçer. Z harfleri nefes hareketiyle birlikte yavaşça yükselip alçalır. macOS’ta Hareketi Azalt açıksa uyku pozu sabit kalır.
 - **Çalışıyor** durumunda hareket eder. macOS’ta Hareketi Azalt açıksa çalışma karesi sabit kalır.
 - **Yanıt bekliyor** durumunda maskotun üzerinde turuncu bir soru işareti görünür.
-- **Tamamlandı** durumunda kısa bir bitiş hareketi oynar. Yeşil onay işareti 20 saniye kalır. Claude damalı bayrak kaldırır.
+- **Tamamlandı** durumunda kısa bir bitiş hareketi oynar. Claude damalı bayrak kaldırır. Codex, Claude ve Gemini’de maskotun sağındaki ✓, o sağlayıcının menü çubuğu simgesine, paneldeki maskotuna veya açma okuna tıklayana kadar kalır. Aynı sağlayıcıda yeni bir iş başlatmak da tiki kaldırır. Uyku ve uygulamayı yeniden açma, bekleyen tikleri silmez. Copilot’ta ✓ 20 saniye görünür.
 
 ChatGPT masaüstündeki Codex oturumları ve terminaldeki Codex CLI aynı mavi maskotu kullanır. Uygulama yerel Codex günlüklerini ve varsa salt okunur tur veritabanını izler. Bir oturum bitip diğeri çalışmaya devam ettiğinde menüde animasyonla birlikte ✓ görünür. Açık bir soru veya onay istemi önceliklidir. Codex kaydı üretmeyen standart bulut sohbetleri bu takibe dahil değildir.
 

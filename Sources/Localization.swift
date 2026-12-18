@@ -53,6 +53,8 @@ enum L10n {
         "Son 7 gün için yerel kullanım kaydı yok.": ["No local usage records for the last 7 days.", "Sin registros locales de los últimos 7 días.", "過去7日間のローカル使用記録がありません。", "最近7天没有本地用量记录。", "Keine lokalen Nutzungsdaten für die letzten 7 Tage.", "Aucun journal local pour les 7 derniers jours."],
         "%@ ayrıntılarını aç": ["Expand %@ details", "Mostrar detalles de %@", "%@ の詳細を開く", "展开 %@ 详情", "%@-Details öffnen", "Afficher les détails de %@"],
         "%@ ayrıntılarını kapat": ["Collapse %@ details", "Ocultar detalles de %@", "%@ の詳細を閉じる", "收起 %@ 详情", "%@-Details schließen", "Masquer les détails de %@"],
+        "Menü çubuğundaki limitleri gizle": ["Hide menu bar limits", "Ocultar límites en la barra de menús", "メニューバーの上限を非表示", "隐藏菜单栏中的额度", "Limits in der Menüleiste ausblenden", "Masquer les limites dans la barre des menus"],
+        "Menü çubuğundaki limitleri göster": ["Show menu bar limits", "Mostrar límites en la barra de menús", "メニューバーの上限を表示", "显示菜单栏中的额度", "Limits in der Menüleiste einblenden", "Afficher les limites dans la barre des menus"],
         "Token bölümünü kapat": ["Hide token section", "Ocultar sección de tokens", "トークン欄を非表示", "隐藏 token 部分", "Tokenbereich ausblenden", "Masquer la section tokens"],
         "Token bölümünü aç": ["Show token section", "Mostrar sección de tokens", "トークン欄を表示", "显示 token 部分", "Tokenbereich einblenden", "Afficher la section tokens"],
         "Son 7 gün · token kullanımı": ["Last 7 days · token usage", "Últimos 7 días · tokens", "過去 7 日間 · トークン使用量", "最近 7 天 · token 用量", "Letzte 7 Tage · Tokenverbrauch", "7 derniers jours · tokens"],

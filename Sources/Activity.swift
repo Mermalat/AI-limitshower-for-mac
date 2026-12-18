@@ -31,9 +31,15 @@ enum Activity: Int {
     case sleeping, idle, finished, working, workingAndFinished, waiting
     static let sleepDelay: TimeInterval = 30 * 60
     var isWorking: Bool { self == .working || self == .workingAndFinished }
+    var showsCheckmark: Bool { self == .finished || self == .workingAndFinished }
 
-    func label(_ language: AppLanguage) -> String {
-        L10n.text(title, language) + (self == .workingAndFinished ? " ✓" : "")
+    func menuBarTitle(_ remaining: String?, checked: Bool? = nil) -> String {
+        let mark = (checked ?? showsCheckmark) ? " ✓" : ""
+        return mark + (remaining.map { " " + $0 } ?? "")
+    }
+
+    func label(_ language: AppLanguage, checked: Bool) -> String {
+        L10n.text(title, language) + (checked && self != .finished ? " ✓" : "")
     }
 
     var title: String {
@@ -96,7 +102,9 @@ struct SessionActivity {
                 return
             }
             switch p["type"] as? String {
-            case "task_started", "turn_started", "user_message": next = .working
+            case "task_started", "turn_started", "user_message":
+                turnStartedAt = date
+                next = .working
             case "task_complete", "turn_completed": next = .finished
             case "turn_aborted", "turn_cancelled": next = .idle
             case "request_user_input", "exec_approval_request", "apply_patch_approval_request", "request_permissions":
@@ -120,6 +128,7 @@ struct SessionActivity {
                 next = .working
             case "message":
                 guard p["role"] as? String == "user" else { return }
+                turnStartedAt = date
                 next = .working
             case "token_count", "reasoning":
                 guard state == .working || time == .distantPast else { return }
@@ -131,7 +140,9 @@ struct SessionActivity {
             let message = row["message"] as? [String: Any] ?? [:]
             let parts = message["content"] as? [[String: Any]] ?? []
             switch type {
-            case "user": next = .working
+            case "user":
+                if !parts.contains(where: { $0["type"] as? String == "tool_result" }) { turnStartedAt = date }
+                next = .working
             case "assistant":
                 if let tool = parts.first(where: { $0["name"] as? String == "AskUserQuestion" }) {
                     questionID = tool["id"] as? String
@@ -148,6 +159,7 @@ struct SessionActivity {
             let calls = row["tool_calls"] as? [[String: Any]] ?? []
             if type == "USER_INPUT" {
                 if (row["content"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) == "/usage" { return }
+                turnStartedAt = date
                 next = .working
             } else if type == "ERROR_MESSAGE" || status == "CANCELLED" { next = .idle }
             else if ["WAITING_FOR_USER", "PENDING_APPROVAL", "AWAITING_USER_INPUT"].contains(status ?? "")
@@ -175,6 +187,10 @@ struct SessionActivity {
             default: return
             }
         }
+        // A partial log can begin mid-turn. Later tool events belong to this same run.
+        if (next == .working || next == .waiting) && (state == .idle || state == .finished) {
+            turnStartedAt = date
+        }
         if next != .waiting { questionID = nil }
         inferredQuestion = question
         state = next
@@ -182,17 +198,80 @@ struct SessionActivity {
     }
 }
 
+struct ActivitySnapshot: Equatable {
+    var states: [Agent: Activity] = [:]
+    var checkmarks: Set<Agent> = []
+
+    subscript(_ agent: Agent) -> Activity? { states[agent] }
+}
+
+// Keep the receipt separate from the short animation. Replaying an older log
+// must neither clear a newer completion nor bring back a dismissed check.
+struct CompletionMarks {
+    private static let key = "completionMarks"
+    private let defaults: UserDefaults?
+    private var dates: [String: Date]
+    private var dirty = false
+
+    init(defaults: UserDefaults? = nil) {
+        self.defaults = defaults
+        dates = defaults?.dictionary(forKey: Self.key) as? [String: Date] ?? [:]
+    }
+
+    private mutating func record(_ date: Date, for key: String) {
+        guard date > (dates[key] ?? .distantPast) else { return }
+        dates[key] = date
+        dirty = true
+    }
+
+    mutating func observe(_ agent: Agent, _ session: SessionActivity) {
+        guard agent != .copilot else { return }
+        if session.state == .finished {
+            record(session.time, for: agent.rawValue)
+        } else if let start = session.turnStartedAt {
+            record(start, for: agent.rawValue + ".started")
+        } else if session.state == .working || session.state == .waiting {
+            record(session.time, for: agent.rawValue + ".started")
+        }
+    }
+
+    mutating func acknowledge(_ agent: Agent, at date: Date) {
+        guard let finish = dates[agent.rawValue] else { return }
+        record(max(finish, date), for: agent.rawValue + ".seen")
+    }
+
+    mutating func snapshot(_ states: [Agent: Activity]) -> ActivitySnapshot {
+        if dirty {
+            defaults?.set(dates, forKey: Self.key)
+            dirty = false
+        }
+        let checks = states.keys.filter { agent in
+            if agent == .copilot { return states[agent]?.showsCheckmark == true }
+            let key = agent.rawValue
+            guard let finish = dates[key] else { return false }
+            return finish >= (dates[key + ".started"] ?? .distantPast)
+                && finish > (dates[key + ".seen"] ?? .distantPast)
+        }
+        return ActivitySnapshot(states: states, checkmarks: Set(checks))
+    }
+}
+
 // Watch transcript writes independently of quota refreshes. Only offsets, states and event times survive a read.
 final class ActivityMonitor {
     private let queue = DispatchQueue(label: "AIlimitshower.activity", qos: .utility)
     private let roots: [Agent: [URL]]
+    private let watchFiles: Bool
     private let geminiDatabases: [URL]
     private var stream: FSEventStreamRef?
     private var sessions: [String: (Agent, SessionActivity)] = [:]
     private var codexTurns: [String: SessionActivity] = [:]
+    private static let codexIndexFiles = ["thread_history_1.sqlite", "thread_history_1.sqlite-wal",
+                                          "state_5.sqlite", "state_5.sqlite-wal"]
+    private var codexIndexDates: [Date?] = []
     private var codexIndexPending = false
     private var enabled: Set<Agent> = []
-    private var published: [Agent: Activity] = [:]
+    private var published = ActivitySnapshot()
+    private var marks: CompletionMarks
     private var fallback: DispatchSourceTimer?
     private var awakeUntil: [Agent: Date] = [:]
     private var codexCheck: Date?
@@ -200,10 +279,11 @@ final class ActivityMonitor {
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.setEventHandler { [weak self] in
             guard let self else { return }
-            // Recover a missed completion notification without scanning other sessions.
+            // A start can be missed just like a completion, especially after sleep.
             if let check = self.codexCheck, check <= Date() {
                 self.codexCheck = nil
-                self.readCodexIndex()
+                let state = self.published[.codex]
+                self.readCodexIndex(onlyIfChanged: state != .waiting && state?.isWorking != true)
                 for (path, entry) in self.sessions where entry.0 == .codex &&
                     (entry.1.state == .waiting || entry.1.state == .working) {
                     self.read(URL(fileURLWithPath: path), agent: .codex)
@@ -214,7 +294,7 @@ final class ActivityMonitor {
         timer.resume()
         return timer
     }()
-    private let deliver: ([Agent: Activity]) -> Void
+    private let deliver: (ActivitySnapshot) -> Void
     private let iso = ISO8601DateFormatter()
     private let fractional: ISO8601DateFormatter = {
         let formatter = ISO8601DateFormatter()
@@ -222,11 +302,23 @@ final class ActivityMonitor {
         return formatter
     }()
 
-    init(roots: [Agent: URL]? = nil, deliver: @escaping ([Agent: Activity]) -> Void) {
+    init(roots: [Agent: URL]? = nil, watchFiles: Bool = true, defaults: UserDefaults? = nil,
+         deliver: @escaping (ActivitySnapshot) -> Void) {
+        marks = CompletionMarks(defaults: defaults)
+        self.watchFiles = watchFiles
         self.roots = roots?.mapValues { [$0.resolvingSymlinksInPath()] }
             ?? Dictionary(uniqueKeysWithValues: Agent.allCases.map { ($0, $0.directories) })
         geminiDatabases = roots == nil ? DesktopActivity.geminiHomes.map { $0.appendingPathComponent("conversation_summaries.db") } : []
         self.deliver = deliver
+    }
+
+    func acknowledge(_ agent: Agent) {
+        let clicked = Date()
+        queue.async { [self] in
+            guard published.checkmarks.contains(agent), agent != .copilot else { return }
+            marks.acknowledge(agent, at: clicked)
+            publish()
+        }
     }
 
     func enable(_ agents: Set<Agent>) {
@@ -236,7 +328,7 @@ final class ActivityMonitor {
             enabled = agents
             sessions = sessions.filter { agents.contains($0.value.0) }
             if !agents.contains(.codex) { codexTurns.removeAll() }
-            if stream == nil && fallback == nil { watch() }
+            if watchFiles && stream == nil && fallback == nil { watch() }
             scan(added)
         }
     }
@@ -291,9 +383,14 @@ final class ActivityMonitor {
 
     private var codexHome: URL? { roots[.codex]?.first?.deletingLastPathComponent() }
 
-    private func readCodexIndex() {
-        guard enabled.contains(.codex), let home = codexHome,
-              let turns = DesktopActivity.codex(home: home, now: Date()) else { return }
+    private func readCodexIndex(onlyIfChanged: Bool = false) {
+        guard enabled.contains(.codex), let home = codexHome else { return }
+        let dates = Self.codexIndexFiles.map { name in
+            try? home.appendingPathComponent(name).resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+        }
+        guard !onlyIfChanged || dates != codexIndexDates else { return }
+        guard let turns = DesktopActivity.codex(home: home, now: Date()) else { return }
+        codexIndexDates = dates
         codexTurns = turns
     }
 
@@ -304,7 +401,7 @@ final class ActivityMonitor {
     }
 
     private func changed(_ url: URL) {
-        if enabled.contains(.codex), ["thread_history_1.sqlite", "thread_history_1.sqlite-wal"].contains(url.lastPathComponent),
+        if enabled.contains(.codex), Self.codexIndexFiles.contains(url.lastPathComponent),
            url.deletingLastPathComponent().path == codexHome?.path {
             // A single tool invocation can produce many writes to the WAL.
             if !codexIndexPending {
@@ -418,25 +515,27 @@ final class ActivityMonitor {
         var next: [Agent: Activity] = [:]
         var delay = TimeInterval.infinity
         var inferred: Set<Agent> = []
-        var codexFinished = false
-        // Keep only one deadline per provider when the short-lived badges expire.
+        var finished: Set<Agent> = []
+        // Keep only one deadline per provider when the short-lived animations expire.
         // Re-reading a log or reopening the panel must not restart the countdown.
         func recordUse(_ agent: Agent, _ time: Date) {
             let deadline = time.addingTimeInterval(Activity.sleepDelay)
             if deadline > (awakeUntil[agent] ?? .distantPast) { awakeUntil[agent] = deadline }
         }
         for (agent, log) in sessions.values where !log.ignored { recordUse(agent, log.time) }
+        // After wake-up the animation may already be over. Capture that
+        // completion before dropping expired sessions from the next scan.
+        var candidates = sessions
         sessions = sessions.filter { _, entry in
             let (agent, log) = entry
             guard !log.ignored else { return false }
             // Keep the end marker while a cached inProgress row could still win.
-            // current(at:) still limits the visible check mark to 20 seconds.
+            // current(at:) still limits the completion animation to 20 seconds.
             if agent == .codex && (log.state == .finished || log.state == .idle) {
                 return now.timeIntervalSince(log.time) < Activity.working.lifetime
             }
             return log.current(at: now) != .idle
         }
-        var candidates = sessions
         for (path, turn) in codexTurns {
             if let log = sessions[path]?.1 {
                 if turn.state == .working {
@@ -450,22 +549,25 @@ final class ActivityMonitor {
                     // pending prompt or tool event, including after badge expiry.
                     let logSecond = log.time.timeIntervalSince1970.rounded(.down)
                     if logSecond > turn.time.timeIntervalSince1970 { continue }
+                    // Keep fractional seconds for a very short completed turn.
+                    if log.state == .finished && turn.state == .finished && log.time > turn.time { continue }
                     if log.state == .waiting || log.state == .working { sessions[path] = nil }
                 }
             }
             recordUse(.codex, turn.time)
             candidates[path] = (.codex, turn)
         }
-        for (agent, session) in candidates.values {
+        for (agent, session) in candidates.values where !session.ignored {
+            marks.observe(agent, session)
             let state = session.current(at: now)
             guard state != .idle else { continue }
-            if agent == .codex && state == .finished { codexFinished = true }
+            if state == .finished { finished.insert(agent) }
             delay = min(delay, session.expires.timeIntervalSince(now))
             if session.inferredQuestion {
                 inferred.insert(agent)
             } else if state.rawValue > (next[agent] ?? .idle).rawValue { next[agent] = state }
         }
-        if codexFinished && next[.codex] == .working { next[.codex] = .workingAndFinished }
+        for agent in finished where next[agent] == .working { next[agent] = .workingAndFinished }
         for agent in inferred where next[agent] == nil { next[agent] = .waiting }
         for agent in enabled where next[agent] == nil {
             if let deadline = awakeUntil[agent], deadline > now {
@@ -476,14 +578,16 @@ final class ActivityMonitor {
             }
         }
         // Frequent unrelated file changes must not postpone a pending check.
-        if let codex = next[.codex], codex == .waiting || codex.isWorking {
-            if codexCheck == nil { codexCheck = now.addingTimeInterval(2) }
+        if let codex = next[.codex] {
+            let interval: TimeInterval = codex.isWorking || codex == .waiting ? 2 : 3
+            codexCheck = min(codexCheck ?? .distantFuture, now.addingTimeInterval(interval))
             if let codexCheck { delay = min(delay, max(0, codexCheck.timeIntervalSince(now))) }
         } else {
             codexCheck = nil
         }
         // Wall time includes any time the Mac itself spent asleep.
         expiry.schedule(wallDeadline: delay.isFinite ? .now() + delay : .distantFuture)
-        if next != published { published = next; deliver(next) }
+        let snapshot = marks.snapshot(next)
+        if snapshot != published { published = snapshot; deliver(snapshot) }
     }
 }

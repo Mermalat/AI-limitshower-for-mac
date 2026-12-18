@@ -11,8 +11,10 @@ final class Mascot: ObservableObject {
     private var timer: Timer?
     private var tick = 0
     private(set) var state: Activity = .idle
+    @Published private(set) var showsCheckmark = false
     @Published private(set) var image: NSImage
     var onFrame: ((NSImage) -> Void)?
+    var onAcknowledge: (() -> Void)?
 
     init(_ agent: Agent) {
         self.agent = agent
@@ -24,7 +26,13 @@ final class Mascot: ObservableObject {
         image = frames[Activity.idle.frame(0)]
     }
 
-    func set(_ activity: Activity) {
+    func acknowledge() {
+        if showsCheckmark { onAcknowledge?() }
+    }
+
+    func set(_ activity: Activity, checked: Bool? = nil) {
+        let visible = checked ?? activity.showsCheckmark
+        if visible != showsCheckmark { showsCheckmark = visible }
         guard activity != state else { return }
         timer?.invalidate()
         timer = nil
@@ -66,12 +74,20 @@ struct MascotLabel: View {
         HStack(spacing: 8) {
             Image(nsImage: mascot.image).resizable().interpolation(.high)
                 .frame(width: 42, height: 42).accessibilityHidden(true)
+            if mascot.showsCheckmark {
+                Text("✓").font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(.primary).accessibilityHidden(true)
+            }
             VStack(alignment: .leading, spacing: 3) {
                 Text(mascot.agent.rawValue).font(.system(size: 15, weight: .semibold))
-                Text(mascot.state.label(language)).font(.system(size: 11, weight: .medium))
+                Text(L10n.text(mascot.state.title, language)).font(.system(size: 11, weight: .medium))
+                    .accessibilityLabel(mascot.state.label(language, checked: mascot.showsCheckmark))
                     .foregroundStyle(color).lineLimit(1).minimumScaleFactor(0.74)
             }
-        }.accessibilityElement(children: .combine)
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { mascot.acknowledge() }
+        .accessibilityElement(children: .combine)
     }
 
     private var color: Color {

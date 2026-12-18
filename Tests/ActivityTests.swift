@@ -5,8 +5,10 @@ import SQLite3
 @main
 struct ActivityTests {
     static func main() throws {
+        try completionMarks()
         try sleepAfterInactivity()
         try codexSessions()
+        try concurrentClaudeSessions()
         try desktopEvents()
         try delayedGeminiReply()
         let now = Date()
@@ -58,11 +60,59 @@ struct ActivityTests {
             (#"{"type":"session.shutdown"}"#, .finished)
         ])
         assert(Activity.working.frame(0) != Activity.working.frame(1))
+        for state in [Activity.finished, .workingAndFinished] {
+            assert(state.menuBarTitle("83%") == " ✓ 83%")
+        }
+        for state in [Activity.working, .waiting, .idle, .sleeping] {
+            assert(state.menuBarTitle("83%") == " 83%")
+        }
         assert(Activity.finished.frame(4) == Activity.finished.frame(100))
         assert(Activity.idle.frame(0) == 0 && Activity.idle.frame(5) == 0)
         assert(Set((0..<6).map(Activity.sleeping.frame)).count == 6)
         assert(Activity.sleeping.frame(0) == Activity.sleeping.frame(6))
         print("PASS: four agent states, questions, subagents, expiry and animation frames.")
+    }
+
+    private static func completionMarks() throws {
+        let suite = "ActivityTests." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var marks = CompletionMarks(defaults: defaults)
+        let now = Date()
+        let finish = SessionActivity(state: .finished, time: now)
+        let sleeping = Dictionary(uniqueKeysWithValues: Agent.allCases.map { ($0, Activity.sleeping) })
+        for agent in Agent.allCases { marks.observe(agent, finish) }
+        assert(marks.snapshot([.copilot: .finished]).checkmarks == [.copilot])
+        assert(marks.snapshot(sleeping).checkmarks == [.codex, .claude, .gemini])
+        assert(Activity.sleeping.menuBarTitle("83%", checked: true) == " ✓ 83%")
+        assert(Activity.finished.menuBarTitle("83%", checked: false) == " 83%")
+        assert(Activity.sleeping.menuBarTitle(nil, checked: true) == " ✓")
+        assert(Activity.working.menuBarTitle(nil, checked: false).isEmpty)
+        assert(Activity.finished.menuBarTitle(nil, checked: false).isEmpty)
+
+        marks.acknowledge(.claude, at: now.addingTimeInterval(1))
+        assert(marks.snapshot(sleeping).checkmarks == [.codex, .gemini])
+        marks = CompletionMarks(defaults: defaults)
+        for agent in Agent.allCases { marks.observe(agent, finish) }
+        assert(marks.snapshot(sleeping).checkmarks == [.codex, .gemini])
+
+        // A later tool result in an already running session isn't a new prompt.
+        var parallel = SessionActivity()
+        parallel.consume(["type": "user"], for: .claude, at: now)
+        let later = now.addingTimeInterval(2)
+        marks.observe(.claude, SessionActivity(state: .finished, time: later))
+        let result = #"{"type":"user","message":{"content":[{"type":"tool_result"}]}}"#
+        parallel.consume(try UsageParser.object(Data(result.utf8)), for: .claude, at: now.addingTimeInterval(3))
+        marks.observe(.claude, parallel)
+        assert(marks.snapshot([.claude: .working]).checkmarks == [.claude])
+        for agent in [Agent.codex, .claude, .gemini] {
+            marks.observe(agent, SessionActivity(state: .working, time: now.addingTimeInterval(4)))
+            marks.observe(agent, finish)
+            assert(marks.snapshot([agent: .workingAndFinished]).checkmarks.isEmpty)
+            marks.observe(agent, SessionActivity(state: .finished, time: now.addingTimeInterval(5)))
+            assert(marks.snapshot([agent: .idle]).checkmarks == [agent])
+        }
+        print("PASS: per-provider completion marks, dismissal, restart, concurrent tasks and sleep.")
     }
 
     // The final response has the prompt timestamp even if it took 30 seconds to arrive.
@@ -79,12 +129,17 @@ struct ActivityTests {
             """
         try Data(rows.utf8).write(to: folder.appendingPathComponent("transcript.jsonl"))
         let signal = DispatchSemaphore(value: 0)
+        let dismissed = DispatchSemaphore(value: 0)
         let monitor = ActivityMonitor(roots: [.gemini: root]) { states in
-            if states[.gemini] == .finished { signal.signal() }
+            guard states[.gemini] == .finished else { return }
+            if states.checkmarks.contains(.gemini) { signal.signal() }
+            else { dismissed.signal() }
         }
         defer { monitor.stop() }
         monitor.enable([.gemini])
         assert(signal.wait(timeout: .now() + 2) == .success)
+        monitor.acknowledge(.gemini)
+        assert(dismissed.wait(timeout: .now() + 2) == .success)
     }
 
     private static func sleepAfterInactivity() throws {
@@ -107,7 +162,8 @@ struct ActivityTests {
         let idle = DispatchSemaphore(value: 0)
         let asleep = DispatchSemaphore(value: 0)
         let monitor = ActivityMonitor(roots: [.codex: desktop, .claude: claude]) { states in
-            guard states[.claude] == .idle else { return }
+            guard states[.claude] == .idle, states[.codex] != nil else { return }
+            assert(states.checkmarks == [.claude, .codex])
             if states[.codex] == .idle { idle.signal() }
             if states[.codex] == .sleeping { asleep.signal() }
         }
@@ -122,6 +178,23 @@ struct ActivityTests {
         monitor.enable([.claude])
         monitor.enable([.codex, .claude])
         assert(idle.wait(timeout: .now() + 2) == .success)
+    }
+
+    private static func concurrentClaudeSessions() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let running = #"{"type":"user"}"#
+        let done = #"{"type":"assistant","message":{"stop_reason":"end_turn"}}"#
+        try Data((running + "\n").utf8).write(to: root.appendingPathComponent("working.jsonl"))
+        try Data((done + "\n").utf8).write(to: root.appendingPathComponent("done.jsonl"))
+        let signal = DispatchSemaphore(value: 0)
+        let monitor = ActivityMonitor(roots: [.claude: root]) { states in
+            if states[.claude] == .workingAndFinished { signal.signal() }
+        }
+        defer { monitor.stop() }
+        monitor.enable([.claude])
+        assert(signal.wait(timeout: .now() + 2) == .success)
     }
 
     private static func codexSessions() throws {
@@ -172,6 +245,26 @@ struct ActivityTests {
         expect(.workingAndFinished)
         assert(sqlite3_exec(db, "UPDATE thread_turns SET status='completed', completed_at=unixepoch() WHERE thread_id='tui'", nil, nil, nil) == SQLITE_OK)
         expect(.finished)
+        // Resume a desktop thread without a file notification. The thread's
+        // updated_at can lag behind the start recorded in the turn index.
+        do {
+            let idle = DispatchSemaphore(value: 0)
+            let working = DispatchSemaphore(value: 0)
+            let monitor = ActivityMonitor(roots: [.codex: root], watchFiles: false) { states in
+                if states[.codex] == .idle { idle.signal() }
+                if states[.codex] == .working { working.signal() }
+            }
+            defer { monitor.stop() }
+            let old = "UPDATE thread_turns SET completed_at=unixepoch()-805; UPDATE metadata.threads SET updated_at=unixepoch()-805"
+            assert(sqlite3_exec(db, old, nil, nil, nil) == SQLITE_OK)
+            monitor.enable([.codex])
+            assert(idle.wait(timeout: .now() + 2) == .success)
+            let resume = "UPDATE thread_turns SET status='inProgress', started_at=unixepoch(), completed_at=NULL WHERE thread_id='app'"
+            assert(sqlite3_exec(db, resume, nil, nil, nil) == SQLITE_OK)
+            assert(working.wait(timeout: .now() + 5) == .success, "Missed a new Codex turn while idle")
+            let restore = "UPDATE thread_turns SET status='completed', completed_at=unixepoch(); UPDATE metadata.threads SET updated_at=unixepoch()"
+            assert(sqlite3_exec(db, restore, nil, nil, nil) == SQLITE_OK)
+        }
         // SQLite completion and the last tool event can have the same timestamp.
         let work = #"{"timestamp":"\#(stamp)","type":"response_item","payload":{"type":"function_call"}}"#
         try Data((work + "\n").utf8).write(to: terminal)

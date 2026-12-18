@@ -1,5 +1,11 @@
 # Sürüm notları
 
+## 1.5.0 — 2026-12-18
+
+- Added a persistent option to hide quota percentages for all menu bar mascots. The panel still shows the full limits.
+- Moved completion checks to the right of each mascot. Codex, Claude and Gemini keep their checks until you click the provider or start another task with it. Copilot keeps its 20-second indicator.
+- Fixed missed Codex activity when a desktop or CLI session resumes after inactivity or a missed file notification.
+
 ## 1.4.0 — 2026-12-17
 
 - Added quotas and seven-day token charts for Gemini through Antigravity and GitHub Copilot CLI. Copilot cost estimates use reported AI credits.

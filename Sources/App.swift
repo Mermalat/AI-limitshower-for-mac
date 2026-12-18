@@ -40,6 +40,7 @@ final class UsageStore: ObservableObject {
     @Published private(set) var codexExpanded = false
     @Published private(set) var claudeExpanded = false
     @Published private(set) var tokensVisible: Bool
+    @Published private(set) var menuBarLimitsVisible: Bool
     @Published private(set) var language: AppLanguage
     private let defaults: UserDefaults
     private var codexRevision = 0
@@ -48,6 +49,7 @@ final class UsageStore: ObservableObject {
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         tokensVisible = defaults.object(forKey: "tokensVisible") as? Bool ?? true
+        menuBarLimitsVisible = defaults.object(forKey: "menuBarLimitsVisible") as? Bool ?? true
         language = AppLanguage(rawValue: defaults.string(forKey: "language") ?? "tr") ?? .tr
         claudeEnabled = defaults.bool(forKey: "claudeEnabled")
         codexVisible = defaults.object(forKey: "codexVisible") as? Bool ?? true
@@ -150,6 +152,13 @@ final class UsageStore: ObservableObject {
     func setClaudeExpanded(_ expanded: Bool) {
         guard expanded != claudeExpanded else { return }
         claudeExpanded = expanded
+        onChange?()
+    }
+
+    func setMenuBarLimitsVisible(_ visible: Bool) {
+        guard visible != menuBarLimitsVisible else { return }
+        menuBarLimitsVisible = visible
+        defaults.set(visible, forKey: "menuBarLimitsVisible")
         onChange?()
     }
 
@@ -363,6 +372,7 @@ struct LimitsPanel: View {
                             Spacer()
                             Text(L10n.text("Bağlı değil", language)).font(.system(size: 11)).foregroundStyle(.secondary)
                             ProviderArrow(name: "Claude", expanded: store.claudeExpanded, language: language) {
+                                store.mascots[.claude]?.acknowledge()
                                 store.setClaudeExpanded(!store.claudeExpanded)
                             }
                         }
@@ -438,6 +448,9 @@ struct LimitsPanel: View {
                     }.disabled(store.copilotVisible && !store.canHideProvider)
                     Text(L10n.text("En az bir sağlayıcı açık kalmalı", language))
                     Divider()
+                    Button(L10n.text(store.menuBarLimitsVisible ? "Menü çubuğundaki limitleri gizle" : "Menü çubuğundaki limitleri göster", language)) {
+                        store.setMenuBarLimitsVisible(!store.menuBarLimitsVisible)
+                    }
                     Button(L10n.text(store.tokensVisible ? "Token bölümünü kapat" : "Token bölümünü aç", language)) {
                         store.setTokensVisible(!store.tokensVisible)
                     }
@@ -561,7 +574,10 @@ private struct ProviderCard: View {
                     Text("\(Int(remaining.rounded()))%")
                         .font(.system(size: 13, weight: .semibold)).monospacedDigit().foregroundStyle(accent)
                 }
-                ProviderArrow(name: name, expanded: expanded, language: language, onToggle: onToggle)
+                ProviderArrow(name: name, expanded: expanded, language: language) {
+                    mascot.acknowledge()
+                    onToggle()
+                }
             }
             if expanded {
                 VStack(alignment: .leading, spacing: 14) {
@@ -759,10 +775,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private let store = UsageStore()
     private var sleepTimer: Timer?
     private var sleeping: [Mascot] = []
-    private lazy var activityMonitor = ActivityMonitor { [weak self] states in
+    private lazy var activityMonitor = ActivityMonitor(defaults: .standard) { [weak self] states in
         DispatchQueue.main.async {
             guard let self else { return }
-            for (agent, mascot) in self.store.mascots { mascot.set(states[agent] ?? .idle) }
+            for (agent, mascot) in self.store.mascots {
+                mascot.set(states[agent] ?? .idle, checked: states.checkmarks.contains(agent))
+            }
             self.updateTitle()
         }
     }
@@ -780,6 +798,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
         for agent in Agent.allCases {
             let mascot = store.mascots[agent]!
+            mascot.onAcknowledge = { [weak self] in self?.activityMonitor.acknowledge(agent) }
             let name = agent.rawValue
             let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
             item.autosaveName = name
@@ -787,7 +806,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             if let button = item.button {
                 button.image = mascot.image
                 mascot.onFrame = { [weak button] image in button?.image = image }
-                button.imagePosition = .imageLeading
                 button.imageScaling = .scaleProportionallyDown
                 button.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
                 button.target = self
@@ -854,10 +872,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             let value = text(snapshot, error)
             statusItems[index].isVisible = visibility[index]
             let button = statusItems[index].button
-            let phase = store.mascots[Agent.allCases[index]]!.state
-            button?.title = (phase == .workingAndFinished ? " ✓ " : " ") + value
+            let mascot = store.mascots[Agent.allCases[index]]!
+            let title = mascot.state.menuBarTitle(store.menuBarLimitsVisible ? value : nil, checked: mascot.showsCheckmark)
+            button?.imagePosition = title.isEmpty ? .imageOnly : .imageLeading
+            button?.title = title
             button?.toolTip = name == "Copilot" ? "GitHub Copilot · " + value : L10n.text("%@ · kısa dönem ve haftalık limitlerden en düşük kalan yüzde. ! = eski veri.", store.language, name)
-            let status = phase.label(store.language)
+            let status = mascot.state.label(store.language, checked: mascot.showsCheckmark)
             button?.toolTip?.append(" · " + status)
             button?.setAccessibilityLabel(L10n.text("%@ %@ kaldı", store.language, name, value) + " · " + status)
         }
@@ -868,6 +888,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     @objc private func togglePanel(_ sender: NSStatusBarButton?) {
+        if let sender, let index = statusItems.firstIndex(where: { $0.button === sender }) {
+            store.mascots[Agent.allCases[index]]?.acknowledge()
+        }
         guard let button = sender ?? statusItems.first(where: { $0.isVisible })?.button else { return }
         if popover.isShown { popover.performClose(nil) }
         else {

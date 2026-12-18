@@ -30,7 +30,7 @@ enum DesktopActivity {
         }
         guard let live = value("live_status")?.first else { return nil }
         if value("needs_input")?.first == 84, let date = timestamp("updated_at") {
-            return SessionActivity(state: .waiting, time: date)
+            return SessionActivity(state: .waiting, time: date, turnStartedAt: timestamp("live_status_started_at"))
         }
         if live == 34, let date = timestamp("live_status_started_at") ?? timestamp("updated_at") {
             return SessionActivity(state: .working, time: date)
@@ -104,7 +104,7 @@ enum DesktopActivity {
             SELECT s.rollout_path, t.status, t.rollout_byte_offset, t.completed_at, s.updated_at, t.started_at
             FROM thread_turns t JOIN metadata.threads s ON t.thread_id = s.id
             WHERE s.archived = 0 AND s.source IN ('vscode','cli','exec')
-              AND (t.completed_at >= ? OR (t.status = 'inProgress' AND s.updated_at >= ?))
+              AND (t.completed_at >= ? OR (t.status = 'inProgress' AND (t.started_at >= ?2 OR s.updated_at >= ?2)))
             ORDER BY t.started_at, t.rowid
             """
         var stmt: OpaquePointer?
@@ -121,12 +121,14 @@ enum DesktopActivity {
             guard let path = sqlite3_column_text(stmt, 0), let raw = sqlite3_column_text(stmt, 1) else { continue }
             let status = String(cString: raw)
             let running = status == "inProgress"
-            let seconds = sqlite3_column_double(stmt, running ? 4 : 3)
+            // A resumed thread can keep its previous update time until the first reply.
+            let started = sqlite3_column_double(stmt, 5)
+            let seconds = running ? max(started, sqlite3_column_double(stmt, 4)) : sqlite3_column_double(stmt, 3)
             let activity: Activity = running ? .working : status == "completed" ? .finished : .idle
             let key = URL(fileURLWithPath: String(cString: path)).standardizedFileURL.path
             turns[key] = SessionActivity(state: activity, time: Date(timeIntervalSince1970: seconds),
                                          offset: UInt64(max(0, sqlite3_column_int64(stmt, 2))),
-                                         turnStartedAt: Date(timeIntervalSince1970: sqlite3_column_double(stmt, 5)))
+                                         turnStartedAt: Date(timeIntervalSince1970: started))
         }
     }
 
@@ -157,7 +159,7 @@ enum DesktopActivity {
             else { state = .idle }
             // Background metadata changes are not user activity.
             let input = Date(timeIntervalSince1970: sqlite3_column_double(stmt, 3))
-            let event = SessionActivity(state: state, time: state == .idle ? input : date)
+            let event = SessionActivity(state: state, time: state == .idle ? input : date, turnStartedAt: input)
             let priority = event.current(at: now).rawValue
             let previous = best.current(at: now).rawValue
             if priority > previous || (priority == previous && event.time > best.time) { best = event }
